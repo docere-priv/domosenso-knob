@@ -31,7 +31,7 @@ from homeassistant.helpers.event import async_track_state_change_event
 from .const import (
     ACTION_SET_MODEL, ACTION_SET_SETTINGS, ACTION_SET_VALUES, CONF_DEVICE_ID, CONF_ROOMS, DEBOUNCE_S,
     DOMAIN, EVENT_INPUT, HOME_ID, HOME_VIEW, OPT_ACTIONS, OPT_DIM_AFTER, OPT_DIM_LEVEL, OPT_START_VIEW,
-    POCKET_STORE_KEY, PROTOCOL_VERSION, START_LAST)
+    POCKET_STORE_KEY, PROTOCOL_VERSION, ROOMS_ATTRIBUTE, ROOMS_ENTITY, START_LAST)
 from .dispatch import event_to_calls
 from .model import Area, EntityState, KnobSettings, QuickAction, Snapshot, build_model
 from .values import build_values
@@ -152,6 +152,27 @@ def model_entities(model: Mapping[str, Any]) -> set[str]:
     return out
 
 
+def rooms_from_attribute(value: Any) -> tuple[Mapping[str, Any], ...] | None:
+    """The rooms list of sensor.knob_home_rooms, or None when it is not one: a list of mappings,
+    each with a string `id` (the rest is read leniently by the model)."""
+    if not isinstance(value, (list, tuple)):
+        return None
+    if not all(isinstance(r, Mapping) and isinstance(r.get("id"), str) and r["id"] for r in value):
+        return None
+    return tuple(value)
+
+
+def room_sensors(rooms: tuple[Mapping[str, Any], ...]) -> set[str]:
+    """The rooms' climate and air sensors, which the overview shows."""
+    out: set[str] = set()
+    for room in rooms:
+        for section in ("climate", "air"):
+            values = room.get(section)
+            if isinstance(values, Mapping):
+                out.update(v for v in values.values() if isinstance(v, str) and "." in v)
+    return out
+
+
 def start_view_options(model: Mapping[str, Any]) -> list[str]:
     options = [START_LAST, HOME_ID]
     for entry in model.get("carousel", ()):
@@ -177,7 +198,8 @@ class KnobCoordinator:
         self._store: Mapping[str, Any] | None = None
         self._store_failure_logged = False
         self._store_subscribed = False
-        self._logged_cuts: set[str] = set()  # firmware-limit cuts already warned about
+        self._logged_cuts: set[str] = set()
+        self._rooms_source: str | None = None  # firmware-limit cuts already warned about
         self._push_failure_logged = False
         self._listeners: list[Callable[[], None]] = []
         self._unsubs: list[Callable[[], None]] = []
@@ -289,9 +311,27 @@ class KnobCoordinator:
 
     # -- model --
 
+    def _rooms(self) -> tuple[Mapping[str, Any], ...]:
+        """The home inputs' rooms: from sensor.knob_home_rooms when it exists and is valid, else
+        from the config entry, else none. Each change of source is logged once at info."""
+        state = self.hass.states.get(ROOMS_ENTITY)
+        rooms = rooms_from_attribute(state.attributes.get(ROOMS_ATTRIBUTE)) if state is not None else None
+        if rooms is not None:
+            source, note = "sensor", f"rooms from {ROOMS_ENTITY} ({len(rooms)})"
+        else:
+            rooms = tuple(self.entry.options.get(CONF_ROOMS) or self.entry.data.get(CONF_ROOMS) or ())
+            fallback = "the config entry" if rooms else "none (Home Assistant's areas only)"
+            if state is None:
+                source, note = "missing", f"{ROOMS_ENTITY} not found; rooms from {fallback}"
+            else:
+                source, note = "invalid", f"{ROOMS_ENTITY} attribute `rooms` is not valid; rooms from {fallback}"
+        if source != self._rooms_source:
+            self._rooms_source = source
+            _LOGGER.info("Knob: %s", note)
+        return rooms
+
     def _snapshot(self) -> Snapshot:
-        rooms = self.entry.options.get(CONF_ROOMS) or self.entry.data.get(CONF_ROOMS) or ()
-        return snapshot_from_hass(self.hass, rooms, self._store)
+        return snapshot_from_hass(self.hass, self._rooms(), self._store)
 
     def _lang(self) -> str:
         return (self.hass.config.language or "en").split("-")[0]
@@ -314,14 +354,14 @@ class KnobCoordinator:
     # -- tracking --
 
     def _track_model(self) -> None:
-        wanted = model_entities(self.model)
+        # The rooms sensor changes the model; the rooms' sensors change the overview.
+        wanted = model_entities(self.model) | {ROOMS_ENTITY} | room_sensors(self._rooms())
         if wanted == self._watched_model:
             return
         if self._unsub_models:
             self._unsub_models()
         self._watched_model = wanted
-        self._unsub_models = (async_track_state_change_event(self.hass, sorted(wanted), self._on_model_state)
-                              if wanted else None)
+        self._unsub_models = async_track_state_change_event(self.hass, sorted(wanted), self._on_model_state)
 
     def _own_entities(self) -> set[str]:
         """The knob's ESPHome entities (not this integration's settings entities)."""
@@ -371,7 +411,10 @@ class KnobCoordinator:
 
     @callback
     def _on_model_state(self, event: Event) -> None:
-        self._values_debouncer.async_schedule_call()
+        if event.data.get("entity_id") == ROOMS_ENTITY:
+            self._model_debouncer.async_schedule_call()
+        else:
+            self._values_debouncer.async_schedule_call()
 
     @callback
     def _on_registry(self, event: Event) -> None:
@@ -480,6 +523,7 @@ class KnobCoordinator:
     async def _async_refresh_model(self) -> None:
         """After a registry or store change: a new model goes to the knob, with its values."""
         changed = self._set_model(self._build_model())
+        self._track_model()  # the rooms' sensors can change while the model stays the same
         if not changed or not self.connected or self._waiting_for_actions:
             return
         async with self._send_lock:

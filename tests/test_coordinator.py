@@ -388,3 +388,43 @@ async def test_coordinator_uses_no_deprecated_registry_access(setup, caplog):
     await go_online(setup)
     await later(setup.hass, 1)
     assert "deprecated" not in caplog.text
+
+
+ROOMS = "sensor.knob_home_rooms"
+TV_PLAYER = "media_player.lounge_virtual"  # a player with no Home Assistant area
+
+
+async def test_rooms_sensor_names_player_outside_area(setup, caplog):
+    hass = setup.hass
+    hass.states.async_set(TV_PLAYER, "playing", {"volume_level": 0.5, "friendly_name": "Lounge TV"})
+    await go_online(setup)
+    await later(hass, 1)
+    setup.knob.clear()
+    hass.states.async_set(ROOMS, "1", {"rooms": [
+        {"id": setup.lounge.id, "name": {"en": "Lounge"}, "media": [TV_PLAYER]}]})
+    await hass.async_block_till_done()
+    await later(hass, 0.3)
+    assert setup.knob.last("set_model")["media"][setup.lounge.id]["entity"] == TV_PLAYER
+    assert any("knob_home_rooms" in r.getMessage() and r.levelname == "INFO" for r in caplog.records)
+
+
+async def test_rooms_sensor_area_maps_room_onto_area(setup):
+    hass = setup.hass
+    hass.states.async_set(TV_PLAYER, "playing", {"volume_level": 0.5})
+    hass.states.async_set(ROOMS, "1", {"rooms": [
+        {"id": "front_room", "area": setup.lounge.id, "name": {"en": "Front room"}, "media": TV_PLAYER}]})
+    await go_online(setup)
+    assert setup.knob.last("set_model")["media"][setup.lounge.id]["entity"] == TV_PLAYER
+
+
+async def test_rooms_sensor_invalid_falls_back_and_logs_once(setup, caplog):
+    hass = setup.hass
+    await go_online(setup)
+    await later(hass, 1)
+    for value in ("not a list", [{"name": "no id"}]):
+        hass.states.async_set(ROOMS, "1", {"rooms": value})
+        await hass.async_block_till_done()
+        await later(hass, 0.3)
+    notes = [r for r in caplog.records if "knob_home_rooms" in r.getMessage() and "not valid" in r.getMessage()]
+    assert len(notes) == 1 and notes[0].levelname == "INFO"
+    assert setup.knob.last("set_model")["media"][setup.lounge.id]["entity"] == SPEAKER

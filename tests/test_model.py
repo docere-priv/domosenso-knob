@@ -161,3 +161,11 @@ def test_model_without_memory_logs_every_build(raw_home, caplog):
         build_model(_many_scenes(raw_home, 21), SETTINGS, "en")
         build_model(_many_scenes(raw_home, 21), SETTINGS, "en")
     assert len(_cut_notes(caplog)) == 2
+
+
+def test_model_room_lights_as_entity_objects(home):
+    # The home inputs may list lights as [{entity, name?}] (Pocket's page-kit.js reads both).
+    rooms = tuple({**r, "lights": [{"entity": "light.office", "name": "Desk"}]} if r["id"] == "office" else r
+                  for r in home.rooms)
+    model = build_model(replace(home, rooms=rooms), SETTINGS, "en")
+    assert model["light"]["office"]["entity"] == "light.office"

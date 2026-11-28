@@ -46,7 +46,8 @@ class Snapshot:
         device's; hidden, disabled and diagnostic ones already left out), in registry order.
     states: entity id -> state.
     rooms: the home inputs' `rooms` (id, name {lang: str}, area?, lights, scenes, climate, air,
-        media).
+        media). `lights`, `scenes` and `media` are an entity id, a list of them, or a list of
+        `{entity, name?}`. A room's `area` places it on a Home Assistant area (else its id does).
     store: Pocket's home store (home-store.js) or None.
     """
 
@@ -92,11 +93,13 @@ def snapshot_from_dict(raw: Mapping[str, Any]) -> Snapshot:
 
 
 def _as_list(value: Any) -> list[str]:
-    """`[x].flat()` of the JS: a string or a list of strings."""
+    """`[x].flat()` of the JS: a string or a list of strings; an item may also be
+    `{entity, name?}` (page-kit.js: `typeof l === "string" ? l : l?.entity`)."""
     if value is None:
         return []
     items = value if isinstance(value, (list, tuple)) else [value]
-    return [i for i in items if isinstance(i, str) and i]
+    ids = [i.get("entity") if isinstance(i, Mapping) else i for i in items]
+    return [i for i in ids if isinstance(i, str) and i]
 
 
 def _defaults_by_area(snapshot: Snapshot) -> dict[str, Mapping[str, Any]]:

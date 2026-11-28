@@ -68,3 +68,8 @@ POCKET_STORE_KEY = "domosenso-pocket-home"
 
 # Pushes to the knob wait this long for more changes.
 DEBOUNCE_S = 0.25
+
+# The home inputs' rooms, rendered by the catalog's knob component into a template sensor:
+# state = the number of rooms, attribute `rooms` = the rooms list (model.Snapshot.rooms's shape).
+ROOMS_ENTITY = "sensor.knob_home_rooms"
+ROOMS_ATTRIBUTE = "rooms"

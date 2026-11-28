@@ -1,0 +1,92 @@
+from dataclasses import replace
+
+from custom_components.domosenso_knob.model import EntityState, KnobSettings, build_model
+from custom_components.domosenso_knob.values import build_values
+
+
+def values(home, area, view, **states):
+    snap = replace(home, states={**home.states, **{k: EntityState(*v) for k, v in states.items()}})
+    return build_values(snap, build_model(snap, KnobSettings(), "en"), area, view)
+
+
+def test_values_media_playing(home):
+    v = values(home, "living_room", "media")
+    assert v == {"area": "living_room", "view": "media", "media": {
+        "state": "playing", "title": "Devil Like Me", "artist": "Rainbow Kitten Surprise",
+        "source": "Streaming", "volume": 34}}
+
+
+def test_values_player_off(home):
+    v = values(home, "living_room", "media",
+               **{"media_player.living_room_speaker": ("off", {"volume_level": 0.34, "friendly_name": "x",
+                                                              "media_title": "stale"})})
+    m = v["media"]
+    assert m["state"] == "off"
+    assert "title" not in m and "artist" not in m
+    assert m["volume"] == 34
+
+
+def test_values_player_off_without_volume(home):
+    v = values(home, "living_room", "media", **{"media_player.living_room_speaker": ("off", {})})
+    assert "volume" not in v["media"]
+
+
+def test_values_player_unavailable(home):
+    m = values(home, "living_room", "media",
+               **{"media_player.living_room_speaker": ("unavailable", {})})["media"]
+    assert m == {"state": "unavailable"}
+
+
+def test_values_volume_clamped(home):
+    m = values(home, "living_room", "media",
+               **{"media_player.living_room_speaker": ("playing", {"volume_level": 1.4})})["media"]
+    assert m["volume"] == 100
+
+
+def test_values_light_on(home):
+    v = values(home, "living_room", "light")
+    assert v["light"]["on"] is True
+    assert v["light"]["brightness"] == 67  # 171 / 255
+    assert v["light"]["scene"] == "scene.living_room_relax"
+    assert "media" not in v
+
+
+def test_values_light_off(home):
+    light = values(home, "office", "light")["light"]
+    assert light["on"] is False
+    assert light["brightness"] == 0
+
+
+def test_values_light_on_without_brightness_attr(home):
+    light = values(home, "living_room", "light",
+                   **{"light.living_room": ("on", {})})["light"]
+    assert light["on"] is True and light["brightness"] == 100
+
+
+def test_values_overview_playing(home):
+    v = values(home, "_home", "overview")
+    assert v["overview"]["playing"] == "Living room speaker · playing"
+    assert set(v) == {"area", "view", "overview"}
+
+
+def test_values_overview_first_player_when_none_playing(home):
+    v = values(home, "_home", "overview",
+               **{"media_player.living_room_speaker": ("paused", {"friendly_name": "Living room speaker"})})
+    assert v["overview"]["playing"] == "Living room speaker · paused"
+
+
+def test_values_overview_sensors(home):
+    rooms = (dict(home.rooms[0], climate={"temperature": "sensor.t"},
+                  air={"co2": "sensor.c", "score": "sensor.a"}),) + home.rooms[1:]
+    snap = replace(home, rooms=rooms, states={**home.states,
+        "sensor.t": EntityState("21.5", {}), "sensor.c": EntityState("700", {}),
+        "sensor.a": EntityState("unavailable", {})})
+    v = build_values(snap, build_model(snap, KnobSettings(), "en"), "_home", "overview")
+    assert v["overview"]["temp"] == 21.5
+    assert v["overview"]["co2"] == 700
+    assert v["overview"]["aq"] is None
+
+
+def test_values_overview_without_sensors(home):
+    o = values(home, "_home", "overview")["overview"]
+    assert (o["temp"], o["co2"], o["aq"]) == (None, None, None)

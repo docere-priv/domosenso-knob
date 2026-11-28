@@ -1,0 +1,17 @@
+[project]
+name = "domosenso-knob"
+version = "0.1.0"
+description = "Home Assistant integration that drives the Domosenso knob, a handheld round ESPHome controller"
+requires-python = ">=3.14.2"
+
+[dependency-groups]
+dev = [
+    "pytest",
+    # The release that pins homeassistant==2026.9.2.
+    "pytest-homeassistant-custom-component==0.13.365",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"

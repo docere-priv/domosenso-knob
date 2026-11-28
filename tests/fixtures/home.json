@@ -1,0 +1,42 @@
+{
+  "areas": [
+    {"id": "hall", "name": "Hall"},
+    {"id": "bedroom", "name": "Bedroom"},
+    {"id": "living_room", "name": "Living room"},
+    {"id": "office", "name": "Office"},
+    {"id": "kitchen", "name": "Kitchen"}
+  ],
+  "entities_by_area": {
+    "living_room": ["light.living_room", "light.living_room_ceiling", "light.living_room_lamp",
+                    "scene.living_room_relax", "scene.living_room_bright", "media_player.living_room_speaker"],
+    "bedroom": ["media_player.bedroom_speaker", "media_player.bedroom_old_box"],
+    "office": ["light.office"],
+    "kitchen": ["light.kitchen_strip", "light.kitchen_group"]
+  },
+  "states": {
+    "light.living_room": {"state": "on", "attributes": {"brightness": 171, "friendly_name": "Living room",
+      "entity_id": ["light.living_room_ceiling", "light.living_room_lamp"]}},
+    "light.living_room_ceiling": {"state": "on", "attributes": {"brightness": 171, "friendly_name": "Living room Ceiling"}},
+    "light.living_room_lamp": {"state": "off", "attributes": {"friendly_name": "Reading lamp"}},
+    "light.office": {"state": "off", "attributes": {"friendly_name": "Office"}},
+    "light.kitchen_strip": {"state": "on", "attributes": {"brightness": 255, "friendly_name": "Kitchen strip"}},
+    "light.kitchen_group": {"state": "on", "attributes": {"brightness": 128, "friendly_name": "Kitchen",
+      "is_hue_group": true, "hue_type": "room", "entity_id": []}},
+    "scene.living_room_relax": {"state": "2026-11-01T20:00:00+00:00", "attributes": {"friendly_name": "Evening"}},
+    "scene.living_room_bright": {"state": "unknown", "attributes": {"friendly_name": "Bright"}},
+    "media_player.living_room_speaker": {"state": "playing", "attributes": {
+      "friendly_name": "Living room speaker", "media_title": "Devil Like Me",
+      "media_artist": "Rainbow Kitten Surprise", "volume_level": 0.34, "source": "Streaming",
+      "source_list": ["Streaming", "TV"], "supported_features": 2048}},
+    "media_player.bedroom_speaker": {"state": "idle", "attributes": {"friendly_name": "Bedroom speaker", "volume_level": 0.1}},
+    "media_player.bedroom_old_box": {"state": "unavailable", "attributes": {"friendly_name": "Old box"}}
+  },
+  "rooms": [
+    {"id": "living_room", "name": {"en": "Living room", "de": "Wohnzimmer"}, "lights": "light.living_room",
+     "scenes": ["scene.living_room_relax", "scene.living_room_bright"], "media": "media_player.living_room_speaker"},
+    {"id": "bedroom", "name": {"en": "Bedroom"}},
+    {"id": "office", "name": {"en": "Office"}, "lights": "light.office"},
+    {"id": "hall", "name": {"en": "Hall"}}
+  ],
+  "store": {"areas": {}, "picked": {}, "auto": {}}
+}

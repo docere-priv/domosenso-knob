@@ -41,16 +41,6 @@
           "_home": "Przegląd"
         }
       }
-    },
-    "text": {
-      "quick_actions": {
-        "name": "Szybkie akcje"
-      }
-    }
-  },
-  "exceptions": {
-    "invalid_actions": {
-      "message": "Szybkie akcje nie są poprawnym JSON-em: {error}"
     }
   }
 }

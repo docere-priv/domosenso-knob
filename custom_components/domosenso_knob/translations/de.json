@@ -41,16 +41,6 @@
           "_home": "Übersicht"
         }
       }
-    },
-    "text": {
-      "quick_actions": {
-        "name": "Schnellaktionen"
-      }
-    }
-  },
-  "exceptions": {
-    "invalid_actions": {
-      "message": "Die Schnellaktionen sind kein gültiges JSON: {error}"
     }
   }
 }

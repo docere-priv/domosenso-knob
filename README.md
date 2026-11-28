@@ -51,12 +51,35 @@ Each knob gets these entities on its device (entity category `config`):
 | `number.<knob>_volume_step` | volume change per detent, 1-20 % | 1 |
 | `number.<knob>_brightness_step` | brightness change per detent, 1-25 % | 5 |
 | `select.<knob>_start_view` | the view shown on waking: last used, overview or a room's view | last used |
-| `text.<knob>_quick_actions` | JSON list of quick actions (up to 255 characters) | empty |
 
-A quick action is one of your own `automation`,
-`script`, `scene`, `button` or `input_button` entities; an automation is started with
-`automation.trigger` and keeps its conditions. The text entity's 255 characters hold a few
-actions; a larger store is planned with a settings card.
+## Per-room settings
+
+The rest of the knob's settings live in the integration's own storage
+(`.storage/domosenso_knob.<entry_id>`), one entry per Home Assistant area plus the apartment's
+quick actions and the radar link:
+
+```json
+{"areas": {"<area_id>": {"visible": true, "position": 0, "views": ["media", "light", "climate"],
+                         "media_player": null, "scenes": null, "actions": []}},
+ "home_actions": [], "radar": {"enabled": false, "entity_id": null}}
+```
+
+- `media_player: null` is the default player (the rooms sensor's, else the area's); `scenes: null`
+  is all the area's scenes in the default order. A chosen player or scene that Home Assistant no
+  longer has falls back to the default, with one warning in the log.
+- A quick action is `{entity_id, label, icon, confirm}`: one of your own `automation`, `script`,
+  `scene`, `button` or `input_button` entities; an automation is started with
+  `automation.trigger` and keeps its conditions. Up to 12 per list reach the knob.
+- The radar link switches the knob's screen on when a presence sensor turns on and off when it
+  turns off; an unavailable or unknown sensor never switches it off.
+
+A settings card edits them over two websocket commands, for admins only:
+`domosenso_knob/settings` `{entry_id}` returns the settings and the choices (areas and what each
+has, players, scenes, the entities a quick action can start, presence sensors), and
+`domosenso_knob/settings/update` `{entry_id, patch}` deep-merges a patch (objects merge, lists are
+replaced, `null` puts a setting back to its default). The knob gets the change at once, or on its
+next connect. The prototype's `text.<knob>_quick_actions` entity is moved into the store on the
+first start and removed.
 
 ## Where the rooms come from
 

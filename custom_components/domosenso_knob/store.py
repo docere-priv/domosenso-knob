@@ -1,0 +1,252 @@
+"""KnobStore: the knob's per-room settings, in the integration's own storage (one file per config
+entry, `.storage/domosenso_knob.<entry_id>`).
+
+    {"areas": {"<area_id>": {"visible": true, "position": 0, "views": ["media", "light", "climate"],
+                             "media_player": null, "scenes": null, "actions": []}},
+     "home_actions": [], "radar": {"enabled": false, "entity_id": null}}
+
+`media_player: null` is the default player (the rooms sensor's, else the area's); `scenes: null` is
+all the area's scenes in the default order. An action is {entity_id, label, icon, confirm}. An area
+with no entry has the defaults.
+
+The store is the truth: the last write wins, and the knob gets it on its next connect.
+"""
+from __future__ import annotations
+
+import copy
+from collections.abc import Callable, Mapping
+from typing import Any
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.storage import Store
+
+from .const import DOMAIN
+
+STORAGE_VERSION = 1
+VIEWS = ("media", "light", "climate")
+# What a quick action may start (dispatch.py _ACTION_SERVICES).
+ACTION_DOMAINS = ("automation", "button", "input_button", "scene", "script")
+
+AREA_DEFAULTS: dict[str, Any] = {"visible": True, "position": 0, "views": list(VIEWS), "media_player": None,
+                                 "scenes": None, "actions": []}
+DEFAULTS: dict[str, Any] = {"areas": {}, "home_actions": [], "radar": {"enabled": False, "entity_id": None}}
+
+
+# --- validation ---------------------------------------------------------------------------------
+
+
+def _entity(value: Any, where: str, domains: tuple[str, ...] | None = None) -> str:
+    if not isinstance(value, str) or "." not in value:
+        raise ValueError(f"{where}: an entity id is needed, not {value!r}")
+    if domains and value.split(".", 1)[0] not in domains:
+        raise ValueError(f"{where}: {value} is not one of {', '.join(domains)}")
+    return value
+
+
+def _action(raw: Any, where: str) -> dict:
+    """{entity_id, label, icon, confirm}; a missing label is the entity id."""
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"{where}: an action is an object, not {raw!r}")
+    entity_id = _entity(raw.get("entity_id"), where, ACTION_DOMAINS)
+    label, icon, confirm = raw.get("label"), raw.get("icon"), raw.get("confirm", False)
+    if label is not None and not isinstance(label, str):
+        raise ValueError(f"{where}: label must be text")
+    if icon is not None and not isinstance(icon, str):
+        raise ValueError(f"{where}: icon must be text")
+    if not isinstance(confirm, bool):
+        raise ValueError(f"{where}: confirm must be true or false")
+    return {"entity_id": entity_id, "label": label or entity_id, "icon": icon or None, "confirm": confirm}
+
+
+def _actions(raw: Any, where: str) -> list[dict]:
+    if not isinstance(raw, list):
+        raise ValueError(f"{where}: a list of actions is needed")
+    return [_action(item, f"{where}[{i}]") for i, item in enumerate(raw)]
+
+
+def _bool(value: Any, where: str) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError(f"{where}: true or false is needed, not {value!r}")
+    return value
+
+
+def _position(value: Any, where: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{where}: a whole number is needed, not {value!r}")
+    return value
+
+
+def _views(value: Any, where: str) -> list[str]:
+    if not isinstance(value, list) or any(v not in VIEWS for v in value):
+        raise ValueError(f"{where}: a list of {', '.join(VIEWS)} is needed, not {value!r}")
+    return list(dict.fromkeys(value))
+
+
+def _player(value: Any, where: str) -> str:
+    return _entity(value, where, ("media_player",))
+
+
+def _scenes(value: Any, where: str) -> list[str]:
+    if not isinstance(value, list):
+        raise ValueError(f"{where}: a list of scenes is needed")
+    return list(dict.fromkeys(_entity(v, where, ("scene",)) for v in value))
+
+
+_AREA_FIELDS: dict[str, Callable[[Any, str], Any]] = {
+    "visible": _bool, "position": _position, "views": _views, "media_player": _player, "scenes": _scenes,
+    "actions": _actions,
+}
+_RADAR_FIELDS: dict[str, Callable[[Any, str], Any]] = {
+    "enabled": _bool, "entity_id": lambda v, w: _entity(v, w, ("binary_sensor",)),
+}
+
+
+def _merge_fields(current: Mapping[str, Any], patch: Any, fields: Mapping[str, Callable], defaults: Mapping,
+                  where: str) -> dict:
+    """`current` with `patch` applied: each field checked; null puts a field back to its default."""
+    if not isinstance(patch, Mapping):
+        raise ValueError(f"{where}: an object is needed")
+    out = copy.deepcopy(dict(current))
+    for key, value in patch.items():
+        if key not in fields:
+            raise ValueError(f"{where}: unknown setting {key!r}")
+        out[key] = copy.deepcopy(defaults[key]) if value is None else fields[key](value, f"{where}.{key}")
+    return out
+
+
+def merge(data: Mapping[str, Any], patch: Any) -> dict:
+    """`data` with `patch` deep-merged: dicts merge, lists are replaced and null clears (a field back
+    to its default; an area back to all defaults). Raises ValueError for anything not a setting, and
+    then nothing is changed."""
+    if not isinstance(patch, Mapping):
+        raise ValueError("the patch must be an object")
+    unknown = set(patch) - set(DEFAULTS)
+    if unknown:
+        raise ValueError(f"unknown settings: {', '.join(sorted(unknown))}")
+    out = copy.deepcopy(dict(data))
+    if "areas" in patch:
+        areas = patch["areas"]
+        if areas is None:
+            out["areas"] = {}
+        elif not isinstance(areas, Mapping):
+            raise ValueError("areas: an object of area ids is needed")
+        else:
+            for area_id, area_patch in areas.items():
+                if area_patch is None:
+                    out["areas"].pop(area_id, None)
+                    continue
+                current = out["areas"].get(area_id) or AREA_DEFAULTS
+                out["areas"][area_id] = _merge_fields(current, area_patch, _AREA_FIELDS, AREA_DEFAULTS,
+                                                      f"areas.{area_id}")
+    if "home_actions" in patch:
+        out["home_actions"] = [] if patch["home_actions"] is None else _actions(patch["home_actions"],
+                                                                               "home_actions")
+    if "radar" in patch:
+        radar = DEFAULTS["radar"] if patch["radar"] is None else patch["radar"]
+        out["radar"] = _merge_fields(out["radar"], radar, _RADAR_FIELDS, DEFAULTS["radar"], "radar")
+    return out
+
+
+def normalize(raw: Any) -> dict:
+    """Stored data with every default filled in; whatever does not check out is dropped, so a
+    damaged file costs a setting, not the knob."""
+    out = copy.deepcopy(DEFAULTS)
+    if not isinstance(raw, Mapping):
+        return out
+    areas = raw.get("areas")
+    for area_id, area in areas.items() if isinstance(areas, Mapping) else ():
+        if not isinstance(area_id, str) or not isinstance(area, Mapping):
+            continue
+        clean = copy.deepcopy(AREA_DEFAULTS)
+        for key, value in area.items():
+            try:
+                clean = _merge_fields(clean, {key: value}, _AREA_FIELDS, AREA_DEFAULTS, f"areas.{area_id}")
+            except ValueError:
+                continue
+        out["areas"][area_id] = clean
+    for key in ("home_actions", "radar"):
+        if key in raw:
+            try:
+                out = merge(out, {key: raw[key]})
+            except ValueError:
+                continue
+    return out
+
+
+def area_settings(data: Mapping[str, Any], area_id: str) -> dict:
+    """An area's settings, its defaults where it has none."""
+    return {**AREA_DEFAULTS, **(data.get("areas", {}).get(area_id) or {})}
+
+
+# --- the store ----------------------------------------------------------------------------------
+
+
+class KnobStore:
+    """One config entry's settings, kept by Home Assistant's storage helper."""
+
+    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+        self._store: Store[dict] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry_id}")
+        self.data: dict = copy.deepcopy(DEFAULTS)
+        self._loaded = False
+
+    async def async_load(self) -> dict:
+        if not self._loaded:
+            self.data = normalize(await self._store.async_load())
+            self._loaded = True
+        return self.data
+
+    async def async_update(self, patch: Mapping[str, Any]) -> dict:
+        """Apply a patch (see `merge`) and save it; returns the new data."""
+        await self.async_load()
+        self.data = merge(self.data, patch)
+        await self._store.async_save(self.data)
+        return self.data
+
+    async def async_remove(self) -> None:
+        await self._store.async_remove()
+
+
+def store_entities(data: Mapping[str, Any]) -> set[str]:
+    """Every entity the settings name: players, scenes, actions, the radar."""
+    out = {a["entity_id"] for a in data.get("home_actions", ())}
+    for area in data.get("areas", {}).values():
+        if area.get("media_player"):
+            out.add(area["media_player"])
+        out.update(area.get("scenes") or ())
+        out.update(a["entity_id"] for a in area.get("actions", ()))
+    if data.get("radar", {}).get("entity_id"):
+        out.add(data["radar"]["entity_id"])
+    return out
+
+
+def resolve(data: Mapping[str, Any], exists: Callable[[str], bool], warned: set[str],
+            warn: Callable[[str], None]) -> dict:
+    """The settings as the model uses them: an overridden player that Home Assistant no longer has
+    falls back to the default (None), and so do favourite scenes that are all gone (a gone one is
+    left out of the list). The stored data keeps the owner's choice, for when the entity comes back.
+
+    `warned` is the caller's memory, updated in place: each gone entity is warned about once until
+    it comes back.
+    """
+    view = copy.deepcopy(dict(data))
+    gone: dict[str, str] = {}
+    for area_id, area in view.get("areas", {}).items():
+        player = area.get("media_player")
+        if player and not exists(player):
+            gone[f"{area_id}:{player}"] = (f"the media player {player} chosen for area {area_id} is gone; "
+                                           "the default player is used")
+            area["media_player"] = None
+        scenes = area.get("scenes")
+        if scenes:
+            kept = [s for s in scenes if exists(s)]
+            for scene in scenes:
+                if scene not in kept:
+                    gone[f"{area_id}:{scene}"] = (f"the favourite scene {scene} of area {area_id} is gone; "
+                                                  + ("it is left out" if kept else "all scenes are used"))
+            area["scenes"] = kept or None
+    for key, note in gone.items():
+        if key not in warned:
+            warn(note)
+    warned.clear()
+    warned.update(gone)
+    return view

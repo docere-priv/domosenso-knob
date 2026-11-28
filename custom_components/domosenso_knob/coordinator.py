@@ -13,14 +13,15 @@ When the actions are not registered yet (right after a Home Assistant start) it 
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import asdict, replace
+from dataclasses import replace
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EVENT_SERVICE_REGISTERED, STATE_UNAVAILABLE
+from homeassistant.const import EVENT_SERVICE_REGISTERED, STATE_OFF, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
@@ -29,12 +30,15 @@ from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.event import async_track_state_change_event
 
 from .const import (
-    ACTION_SET_MODEL, ACTION_SET_SETTINGS, ACTION_SET_VALUES, CONF_DEVICE_ID, CONF_ROOMS, DEBOUNCE_S,
-    DOMAIN, EVENT_INPUT, HOME_ID, HOME_VIEW, OPT_ACTIONS, OPT_ACTIVE_LEVEL, OPT_BRIGHTNESS_STEP,
-    OPT_DIM_AFTER, OPT_DIM_LEVEL, OPT_START_VIEW, OPT_VOLUME_STEP, POCKET_STORE_KEY, PROTOCOL_VERSION,
-    ROOMS_ATTRIBUTE, ROOMS_ENTITY, START_LAST)
+    ACTION_SET_MODEL, ACTION_SET_SCREEN, ACTION_SET_SETTINGS, ACTION_SET_VALUES, CONF_DEVICE_ID, CONF_ROOMS,
+    DEBOUNCE_S, DOMAIN, EVENT_INPUT, HOME_ID, HOME_VIEW, OPT_ACTIVE_LEVEL, OPT_BRIGHTNESS_STEP, OPT_DIM_AFTER,
+    OPT_DIM_LEVEL, OPT_START_VIEW, OPT_VOLUME_STEP, POCKET_STORE_KEY, PROTOCOL_VERSION, ROOMS_ATTRIBUTE,
+    ROOMS_ENTITY, START_LAST)
 from .dispatch import event_to_calls
-from .model import GONE, Area, EntityState, KnobSettings, QuickAction, Snapshot, build_model
+from .model import (
+    GONE, Area, EntityState, KnobSettings, QuickAction, Snapshot, area_name, area_scenes, build_model,
+    chosen_light, chosen_player, ordered_area_ids)
+from .store import ACTION_DOMAINS, DEFAULTS, KnobStore, area_settings, resolve, store_entities
 from .values import build_values
 
 _LOGGER = logging.getLogger(__name__)
@@ -46,9 +50,10 @@ ESPHOME = "esphome"
 
 
 def actions_from_list(raw: Any) -> tuple[QuickAction, ...]:
-    """Quick actions from their JSON form: [{entity_id, label, icon?, confirm?, area?}].
+    """Quick actions from their JSON form: [{entity_id, label, icon?, confirm?, area?}] (the
+    prototype's text entity, read once by the migration into the store).
 
-    Raises ValueError for anything else, so the text entity can refuse it.
+    Raises ValueError for anything else.
     """
     if not isinstance(raw, list):
         raise ValueError("quick actions must be a JSON list")
@@ -66,17 +71,22 @@ def actions_from_list(raw: Any) -> tuple[QuickAction, ...]:
     return tuple(out)
 
 
-def actions_to_list(actions: tuple[QuickAction, ...]) -> list[dict]:
-    return [{k: v for k, v in asdict(a).items() if v not in (None, False)} for a in actions]
+def actions_from_store(data: Mapping[str, Any]) -> tuple[QuickAction, ...]:
+    """The store's quick actions: the apartment's, then each area's (with its area)."""
+    def one(a: Mapping[str, Any], area: str | None) -> QuickAction:
+        return QuickAction(entity_id=a["entity_id"], label=a["label"], icon=a.get("icon"),
+                           confirm=bool(a.get("confirm")), area=area)
+    out = [one(a, None) for a in data.get("home_actions", ())]
+    for area_id, area in data.get("areas", {}).items():
+        out.extend(one(a, area_id) for a in area.get("actions", ()))
+    return tuple(out)
 
 
-def settings_from_options(options: Mapping[str, Any]) -> KnobSettings:
+def settings_from_options(options: Mapping[str, Any], store: Mapping[str, Any] | None = None) -> KnobSettings:
+    """The settings the knob gets: the number and select settings from the entry's options, the
+    quick actions from the store."""
     defaults = KnobSettings()
-    try:
-        actions = actions_from_list(options.get(OPT_ACTIONS, []))
-    except ValueError:
-        _LOGGER.warning("Knob quick actions in the config entry are not valid; none are used")
-        actions = ()
+    actions = actions_from_store(store or DEFAULTS)
     return replace(
         defaults,
         dim_after_s=int(options.get(OPT_DIM_AFTER, defaults.dim_after_s)),
@@ -213,7 +223,13 @@ class KnobCoordinator:
         self.hass = hass
         self.entry = entry
         self.device_id: str = entry.data[CONF_DEVICE_ID]
-        self.settings = settings_from_options(entry.options)
+        self.knob_store = KnobStore(hass, entry.entry_id)
+        # The per-room settings as stored (the owner's choices), and as the model uses them (gone
+        # entities back to their defaults, store.resolve). Task 3's build_model reads store_view.
+        self.store_data: dict = copy.deepcopy(DEFAULTS)
+        self.store_view: dict = copy.deepcopy(DEFAULTS)
+        self._gone_warned: set[str] = set()
+        self.settings = settings_from_options(entry.options, self.store_data)
         self.model: dict = {}
         self.connected = False
         self._focus: tuple[str, str] = (HOME_ID, HOME_VIEW)
@@ -235,6 +251,8 @@ class KnobCoordinator:
         self._unsubs: list[Callable[[], None]] = []
         self._unsub_models: Callable[[], None] | None = None
         self._unsub_own: Callable[[], None] | None = None
+        self._unsub_radar: Callable[[], None] | None = None
+        self._watched_radar: str | None = None
         self._watched_model: set[str] = set()
         self._watched_own: set[str] = set()
         self._send_lock = asyncio.Lock()
@@ -272,6 +290,8 @@ class KnobCoordinator:
     # -- life cycle --
 
     async def async_start(self) -> None:
+        self.store_data = await self.knob_store.async_load()
+        self.settings = settings_from_options(self.entry.options, self.store_data)
         self._store = await self._async_load_store()
         self.model = self._build_model()
         hass = self.hass
@@ -284,16 +304,17 @@ class KnobCoordinator:
         ]
         self._track_model()
         self._track_own()
+        self._track_radar()
         self._update_connected()
 
     async def async_stop(self) -> None:
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
-        for unsub in (self._unsub_models, self._unsub_own):
+        for unsub in (self._unsub_models, self._unsub_own, self._unsub_radar):
             if unsub:
                 unsub()
-        self._unsub_models = self._unsub_own = None
+        self._unsub_models = self._unsub_own = self._unsub_radar = None
         self._values_debouncer.async_shutdown()
         self._model_debouncer.async_shutdown()
 
@@ -367,6 +388,8 @@ class KnobCoordinator:
         return (self.hass.config.language or "en").split("-")[0]
 
     def _build_model(self) -> dict:
+        self.store_view = resolve(self.store_data, lambda e: self.hass.states.get(e) is not None,
+                                  self._gone_warned, lambda note: _LOGGER.warning("Knob settings: %s", note))
         return build_model(self._snapshot(), self.settings, self._lang(), logged_cuts=self._logged_cuts)
 
     def start_view_options(self) -> list[str]:
@@ -385,7 +408,10 @@ class KnobCoordinator:
 
     def _track_model(self) -> None:
         # The rooms sensor changes the model; the rooms' sensors change the overview.
-        wanted = model_entities(self.model) | {ROOMS_ENTITY} | room_sensors(self._rooms())
+        # The settings' own entities: a gone override or action that comes back changes the model.
+        radar = self.store_data["radar"]["entity_id"]
+        wanted = (model_entities(self.model) | {ROOMS_ENTITY} | room_sensors(self._rooms())
+                  | (store_entities(self.store_data) - {radar}))
         if wanted == self._watched_model:
             return
         if self._unsub_models:
@@ -475,6 +501,10 @@ class KnobCoordinator:
             self._last_values = None  # a new focus: the knob waits for this view's values
             self._task(self._async_push_values(), "push values")
             return
+        if kind == "turn":
+            # The knob now shows its own value: the next values go out even when they equal the
+            # last ones sent, so a player that refuses or clamps the change corrects the knob.
+            self._last_values = None
         for domain, service, service_data in event_to_calls(data, self.model, self.settings,
                                                             states=_States(self.hass)):
             self._task(self._async_call(domain, service, service_data), f"{domain}.{service}")
@@ -581,15 +611,101 @@ class KnobCoordinator:
     # -- settings --
 
     async def async_update_settings(self, **changes: Any) -> None:
-        """Store changed settings in the entry's options and send them to the knob."""
+        """Store changed number or select settings in the entry's options and send them to the knob."""
         options = {**self.entry.options, **changes}
         self.hass.config_entries.async_update_entry(self.entry, options=options)
-        self.settings = settings_from_options(options)
+        self.settings = settings_from_options(options, self.store_data)
         self._notify()
         if not self.connected or self._waiting_for_actions:
             return
-        if OPT_ACTIONS in changes:
-            await self._async_refresh_model()
-        else:
+        async with self._send_lock:
+            await self._async_send(ACTION_SET_SETTINGS, "settings", settings_payload(self.settings))
+
+    async def async_update_store(self, patch: Mapping[str, Any]) -> dict:
+        """Apply a patch to the per-room settings (store.merge; ValueError when it is not valid) and
+        send the knob what changed: the model when it changed, then the settings. Offline, the next
+        connect sends both from the store."""
+        self.store_data = await self.knob_store.async_update(patch)
+        self.settings = settings_from_options(self.entry.options, self.store_data)
+        self._track_radar()
+        changed = self._set_model(self._build_model())
+        self._model_dirty = False
+        self._track_model()
+        self._notify()
+        if self.connected and not self._waiting_for_actions:
             async with self._send_lock:
+                if changed:
+                    await self._async_send_model()
                 await self._async_send(ACTION_SET_SETTINGS, "settings", settings_payload(self.settings))
+                if changed:
+                    await self._async_send_values()
+        return self.store_data
+
+    def settings_choices(self) -> dict:
+        """What the settings card offers: the areas (with what each has), players, each area's
+        scenes in the default order, the entities a quick action can start, presence sensors."""
+        snapshot = self._snapshot()
+        lang = self._lang()
+        defaults = {room.get("area") or room.get("id"): room for room in snapshot.rooms}
+        areas, scenes = [], {}
+        for area_id in ordered_area_ids(snapshot):
+            override = area_settings(self.store_view, area_id)["media_player"]
+            areas.append({"id": area_id, "name": area_name(snapshot, area_id, lang), "has": {
+                "media": bool(override or chosen_player(snapshot, area_id)),
+                "light": chosen_light(snapshot, area_id) is not None,
+                "climate": _has_climate(snapshot, defaults.get(area_id), area_id)}})
+            listed = area_scenes(snapshot, area_id)
+            if listed:
+                scenes[area_id] = [{"id": sid, "label": snapshot.states[sid].attributes.get("friendly_name") or sid}
+                                   for sid in listed]
+        ids = sorted(self.hass.states.async_entity_ids())
+        return {
+            "areas": areas,
+            "players": [e for e in ids if e.startswith("media_player.")],
+            "scenes": scenes,
+            "actions_available": [e for e in ids if e.split(".", 1)[0] in ACTION_DOMAINS],
+            "radar_candidates": [e for e in ids if e.startswith("binary_sensor.") and (
+                self.hass.states.get(e).attributes.get("device_class") in RADAR_CLASSES)],
+        }
+
+    # -- the radar link --
+
+    def _track_radar(self) -> None:
+        radar = self.store_data["radar"]
+        wanted = radar["entity_id"] if radar["enabled"] else None
+        if wanted == self._watched_radar:
+            return
+        if self._unsub_radar:
+            self._unsub_radar()
+        self._watched_radar = wanted
+        self._unsub_radar = async_track_state_change_event(self.hass, [wanted], self._on_radar) if wanted else None
+
+    @callback
+    def _on_radar(self, event: Event) -> None:
+        """Presence on: the screen on; off: the screen off. An unavailable or unknown sensor says
+        nothing, so the screen is never switched off for want of a reading."""
+        new, old = event.data.get("new_state"), event.data.get("old_state")
+        if new is None or new.state not in (STATE_ON, STATE_OFF):
+            return
+        if old is not None and old.state == new.state:
+            return  # an attribute change
+        if self.connected and not self._waiting_for_actions:
+            self._task(self._async_send(ACTION_SET_SCREEN, "mode", new.state), "set screen")
+
+
+# The device classes of a presence sensor the radar link can follow.
+RADAR_CLASSES = ("occupancy", "presence", "motion")
+# The sensor device classes that give an area something for the Climate & air view.
+CLIMATE_CLASSES = ("temperature", "humidity", "carbon_dioxide", "pm25", "pm10", "volatile_organic_compounds",
+                   "volatile_organic_compounds_parts", "nitrogen_dioxide", "aqi")
+
+
+def _has_climate(snapshot: Snapshot, room: Mapping[str, Any] | None, area_id: str) -> bool:
+    """A room with climate or air sensors in the home inputs, or a climate sensor in the area."""
+    if room and room_sensors((room,)):
+        return True
+    for entity_id in snapshot.entities_by_area.get(area_id, ()):
+        state = snapshot.states.get(entity_id)
+        if entity_id.startswith("sensor.") and state and state.attributes.get("device_class") in CLIMATE_CLASSES:
+            return True
+    return False

@@ -2,23 +2,15 @@
 
 Invented names only.
 """
-import json
-from datetime import timedelta
 
 import pytest
-from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import area_registry as ar
-from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import (
-    MockConfigEntry, async_fire_time_changed, async_mock_service)
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_mock_service
 
 from custom_components.domosenso_knob.const import DOMAIN, EVENT_INPUT
 
-NODE = "knob_one"  # the device's node name "knob-one", as HA's ESPHome integration names actions
-SPEAKER = "media_player.lounge_speaker"
-LAMP = "light.lounge"
+from .knob_env import LAMP, NODE, SPEAKER, focus, go_offline, go_online, later, make_setup
 
 
 @pytest.fixture(autouse=True)
@@ -26,83 +18,9 @@ def auto_enable_custom_integrations(enable_custom_integrations):
     yield
 
 
-class Knob:
-    """The mocked device: every call of an esphome.knob_one_knob_* action, in order."""
-
-    def __init__(self, hass: HomeAssistant) -> None:
-        self.calls: list[tuple[str, dict]] = []
-        for suffix, var in (("set_model", "model"), ("set_values", "values"),
-                            ("set_settings", "settings"), ("set_screen", "mode")):
-            hass.services.async_register("esphome", f"{NODE}_knob_{suffix}", self._handler(suffix, var))
-
-    def _handler(self, suffix, var):
-        async def handle(call: ServiceCall) -> None:
-            self.calls.append((suffix, json.loads(call.data[var]) if var != "mode" else call.data[var]))
-        return handle
-
-    def kinds(self) -> list[str]:
-        return [c[0] for c in self.calls]
-
-    def last(self, suffix):
-        return next(data for kind, data in reversed(self.calls) if kind == suffix)
-
-    def clear(self) -> None:
-        self.calls.clear()
-
-
 @pytest.fixture
-async def setup(hass: HomeAssistant):
-    """An ESPHome knob device with one entity of its own, a lounge with a speaker and a light."""
-    # The integration depends on esphome and frontend; their setup is not under test.
-    hass.config.components.update({"esphome", "frontend"})
-    esphome_entry = MockConfigEntry(domain="esphome", data={"device_name": "knob-one", "host": "10.0.0.9"},
-                                    unique_id="aa:bb:cc:dd:ee:ff")
-    esphome_entry.add_to_hass(hass)
-    device = dr.async_get(hass).async_get_or_create(
-        config_entry_id=esphome_entry.entry_id,
-        connections={(dr.CONNECTION_NETWORK_MAC, "aa:bb:cc:dd:ee:ff")},
-        name="Knob one", manufacturer="domosenso", model="knob")
-    battery = er.async_get(hass).async_get_or_create(
-        "sensor", "esphome", "aa:bb:cc:dd:ee:ff-battery", config_entry=esphome_entry, device_id=device.id)
-    hass.states.async_set(battery.entity_id, "unavailable")
-
-    lounge = ar.async_get(hass).async_create("Lounge")
-    ents = er.async_get(hass)
-    for domain, object_id in (("media_player", "lounge_speaker"), ("light", "lounge")):
-        entry = ents.async_get_or_create(domain, "demo", object_id, suggested_object_id=object_id)
-        ents.async_update_entity(entry.entity_id, area_id=lounge.id)
-    hass.states.async_set(SPEAKER, "playing", {"volume_level": 0.3, "media_title": "Song A",
-                                               "friendly_name": "Lounge speaker"})
-    hass.states.async_set(LAMP, "on", {"brightness": 128, "friendly_name": "Lounge"})
-
-    knob = Knob(hass)
-    entry = MockConfigEntry(domain=DOMAIN, data={"device_id": device.id}, unique_id=device.id, title="Knob one")
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-
-    class Ctx:
-        pass
-
-    ctx = Ctx()
-    ctx.hass, ctx.knob, ctx.entry, ctx.device, ctx.battery, ctx.lounge = (
-        hass, knob, entry, device, battery.entity_id, lounge)
-    return ctx
-
-
-async def go_online(ctx):
-    ctx.hass.states.async_set(ctx.battery, "3.9")
-    await ctx.hass.async_block_till_done()
-
-
-async def go_offline(ctx):
-    ctx.hass.states.async_set(ctx.battery, "unavailable")
-    await ctx.hass.async_block_till_done()
-
-
-async def later(hass, seconds=0.3):
-    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=seconds))
-    await hass.async_block_till_done()
+async def setup(hass):
+    return await make_setup(hass)
 
 
 async def test_offline_device_gets_nothing(setup):
@@ -138,12 +56,6 @@ async def test_reconnect_waits_for_actions(setup):
     hass.services.async_register("esphome", f"{NODE}_knob_set_model", setup.knob._handler("set_model", "model"))
     await hass.async_block_till_done()
     assert setup.knob.kinds() == ["set_model", "set_settings", "set_values"]
-
-
-async def focus(ctx, area, view):
-    ctx.hass.bus.async_fire(EVENT_INPUT, {"device_id": ctx.device.id, "knob": "knob-one", "area": area,
-                                          "view": view, "kind": "focus", "target": "", "value": "0"})
-    await ctx.hass.async_block_till_done()
 
 
 async def test_focus_pushes_values(setup):
@@ -253,27 +165,6 @@ async def test_start_view_options_follow_model(setup):
                                                                "option": f"{setup.lounge.id}/light"},
                                    blocking=True)
     assert setup.knob.last("set_settings")["start_view"] == f"{setup.lounge.id}/light"
-
-
-async def test_quick_actions_change_resends_model(setup):
-    hass = setup.hass
-    hass.states.async_set("script.movie_night", "off", {"friendly_name": "Movie night"})
-    await go_online(setup)
-    setup.knob.clear()
-    actions = json.dumps([{"entity_id": "script.movie_night", "label": "Movie", "icon": "mdi:movie"}])
-    await hass.services.async_call("text", "set_value", {"entity_id": "text.knob_one_quick_actions",
-                                                         "value": actions}, blocking=True)
-    await hass.async_block_till_done()
-    assert setup.knob.kinds()[0] == "set_model"
-    assert setup.knob.last("set_model")["actions"]["_home"] == [
-        {"id": "script.movie_night", "label": "Movie", "icon": "mdi:movie", "confirm": False}]
-
-
-async def test_quick_actions_invalid_json_is_refused(setup):
-    from homeassistant.exceptions import HomeAssistantError
-    with pytest.raises(HomeAssistantError):
-        await setup.hass.services.async_call("text", "set_value", {"entity_id": "text.knob_one_quick_actions",
-                                                                   "value": "[{not json"}, blocking=True)
 
 
 async def test_unload(setup):
@@ -547,3 +438,22 @@ def test_changes_model():
     assert changes_model(on, State(LAMP, "unavailable", {"friendly_name": "Lounge"}))
     assert changes_model(on, State(LAMP, "on", {"brightness": 10, "friendly_name": "Den"}))
     assert changes_model(on, None) and changes_model(None, on)
+
+
+async def test_turn_clears_values_dedupe(setup):
+    """After a local turn the knob shows its own value: the next push goes out even when it equals
+    the last one sent, so a correction (the player refused or clamped) reaches the knob."""
+    hass = setup.hass
+    async_mock_service(hass, "media_player", "volume_set")  # the player does not move
+    await go_online(setup)
+    await focus(setup, setup.lounge.id, "media")
+    await later(hass, 1)
+    setup.knob.clear()
+    turn(setup, "55")
+    await hass.async_block_till_done()
+    hass.states.async_set(SPEAKER, "playing", {"volume_level": 0.3, "media_title": "Song A",
+                                               "friendly_name": "Lounge speaker", "media_position": 3})
+    await hass.async_block_till_done()
+    await later(hass, 0.3)
+    assert setup.knob.kinds() == ["set_values"]
+    assert setup.knob.last("set_values")["media"]["volume"] == 30

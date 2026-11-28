@@ -41,16 +41,6 @@
           "_home": "Overview"
         }
       }
-    },
-    "text": {
-      "quick_actions": {
-        "name": "Quick actions"
-      }
-    }
-  },
-  "exceptions": {
-    "invalid_actions": {
-      "message": "The quick actions are not valid JSON: {error}"
     }
   }
 }

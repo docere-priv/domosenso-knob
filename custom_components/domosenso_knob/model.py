@@ -216,6 +216,15 @@ def sources_of(state: EntityState) -> list[str]:
     return sources if len(sources) > 1 else []
 
 
+def area_scenes(snapshot: Snapshot, area_id: str) -> list[str]:
+    """The area's scenes in the default order (the inputs' list, else Home Assistant's)."""
+    return _scenes(snapshot, area_id)
+
+
+def area_name(snapshot: Snapshot, area_id: str, lang: str) -> str:
+    return _area_name(snapshot, area_id, lang)
+
+
 def _pocket_hides(snapshot: Snapshot, area_id: str) -> bool:
     """Pocket's "Not assigned" (home-store.js TYPES: "none") hides an area from its views."""
     area = ((snapshot.store or {}).get("areas") or {}).get(area_id) or {}

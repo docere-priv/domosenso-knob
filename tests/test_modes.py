@@ -122,13 +122,13 @@ def test_values_climate_levels():
         return build_values(snap, build_model(snap, SETTINGS, "en"), area, "climate")["climate"]
 
     # Only the keys the room has.
-    assert climate("den") == {"temp": 22.5, "humidity": 48, "level": "good"}
+    assert climate("den") == {"temp": 22.5, "humidity": 48, "levels": {}, "level": "good"}
     assert climate("den", **{"sensor.den_temperature": "26"})["level"] == "poor"
     assert climate("study")["level"] == "fair"  # CO2 950: from fair
     assert climate("study", **{"sensor.study_co2": "1300"})["level"] == "poor"
-    assert climate("study", **{"sensor.study_co2": "700"}) == {"co2": 700, "level": "good"}
+    assert climate("study", **{"sensor.study_co2": "700"}) == {"co2": 700, "levels": {"co2": "good"}, "level": "good"}
     # No limits for the porch: no level.
-    assert climate("porch") == {"temp": 7, "level": None}
+    assert climate("porch") == {"temp": 7, "levels": {}, "level": None}
     # The score is better when higher (falling): 70 is fair.
     snap = home(rooms=[{"id": "study", "air": {"score": "sensor.study_score"}}],
                 states={**limits, "sensor.study_score": st("70")})
@@ -398,3 +398,26 @@ async def test_media_turn_goes_to_shown_area(hass):
     await hass.async_block_till_done()
     await later(hass, 0.3)
     assert ctx.knob.last("set_values")["media"]["area"] == ctx.lounge.id
+
+
+def test_values_climate_per_reading_levels():
+    limits = thresholds(climate_air_co2_fair=800, climate_air_co2_poor=1200,
+                        climate_air_score_fair=80, climate_air_score_poor=60,
+                        climate_air_den_temp_low=20, climate_air_den_temp_high=24)
+    snap = home(rooms=[{"id": "study", "air": {"score": "sensor.study_score", "pm2_5": "sensor.study_pm"}}],
+                states={**limits, "sensor.study_score": st("85"), "sensor.study_pm": st("40")})
+    climate = build_values(snap, build_model(snap, SETTINGS, "en"), "study", "climate")["climate"]
+    # CO2 950 is fair, the score 85 good; PM2.5 has no limits: left out. The room is the worst.
+    assert climate["levels"] == {"score": "good", "co2": "fair"}
+    assert climate["level"] == "fair"
+    # Temperature and humidity are not air readings: no `levels` entry, but they count for `level`.
+    den = build_values(snap, build_model(snap, SETTINGS, "en"), "den", "climate")["climate"]
+    assert den["levels"] == {} and den["level"] == "good"
+
+
+def test_strings_have_climate_screen_keys():
+    expected = {"en": ("humidity", "Air", "outside"), "de": ("Luftfeuchte", "Luft", "draußen"),
+                "pl": ("wilgotność", "Powietrze", "na zewnątrz")}
+    for lang, (humidity, air, outside) in expected.items():
+        strings = build_model(home(), SETTINGS, lang)["strings"]
+        assert (strings["humidity"], strings["air"], strings["outside"]) == (humidity, air, outside)

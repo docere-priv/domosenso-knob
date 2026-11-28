@@ -63,7 +63,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "menu_rooms": "Rooms", "menu_climate": "Climate & air", "menu_media": "Media", "menu_lights": "Lights",
         "wheel_hint": "turn to choose · tap to select", "level_good": "Good", "level_fair": "Fair",
         "level_poor": "Poor", "state_playing": "Playing", "state_paused": "Paused", "state_idle": "Idle",
-        "state_off": "Off",
+        "state_off": "Off", "humidity": "humidity", "air": "Air", "outside": "outside",
     },
     "de": {
         "apartment": "Wohnung", "media": "Medien", "light": "Licht", "scenes": "Szenen",
@@ -73,7 +73,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "menu_rooms": "Räume", "menu_climate": "Klima & Luft", "menu_media": "Medien", "menu_lights": "Licht",
         "wheel_hint": "drehen zum Wählen · tippen zum Übernehmen", "level_good": "Gut", "level_fair": "Mäßig",
         "level_poor": "Schlecht", "state_playing": "Wiedergabe", "state_paused": "Pausiert", "state_idle": "Bereit",
-        "state_off": "Aus",
+        "state_off": "Aus", "humidity": "Luftfeuchte", "air": "Luft", "outside": "draußen",
     },
     "pl": {
         "apartment": "Mieszkanie", "media": "Multimedia", "light": "Światło", "scenes": "Sceny",
@@ -84,6 +84,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "menu_lights": "Światła", "wheel_hint": "obróć, aby wybrać · dotknij, aby zatwierdzić",
         "level_good": "Dobre", "level_fair": "Średnie", "level_poor": "Złe", "state_playing": "Odtwarzanie",
         "state_paused": "Wstrzymano", "state_idle": "Gotowy", "state_off": "Wył.",
+        "humidity": "wilgotność", "air": "Powietrze", "outside": "na zewnątrz",
     },
 }
 

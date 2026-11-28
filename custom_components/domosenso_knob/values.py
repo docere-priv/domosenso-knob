@@ -117,9 +117,11 @@ def _range_level(value: float, low: float | None, high: float | None) -> str | N
 
 
 def _climate(snapshot: Snapshot, area: str) -> dict:
-    """The readings the area has (a gone one is null) and the worst level among them: null when no
-    reading has both a number and its limits."""
+    """The readings the area has (a gone one is null), `levels`: each air reading's own level (one
+    without a number or without its limits is left out), and `level`: the worst of all readings,
+    temperature and humidity included; null when no reading has both a number and its limits."""
     out: dict[str, Any] = {}
+    levels: dict[str, str] = {}
     worst: str | None = None
     room = comfort_room(snapshot, area)
     for key, entity in climate_sensors(snapshot, area).items():
@@ -134,8 +136,11 @@ def _climate(snapshot: Snapshot, area: str) -> dict:
         else:
             found = _air_level(value, key, _limit(snapshot, AIR_LIMIT.format(reading=key, bound="fair")),
                                _limit(snapshot, AIR_LIMIT.format(reading=key, bound="poor")))
+            if found:
+                levels[key] = found
         if found and (worst is None or _RANK[found] > _RANK[worst]):
             worst = found
+    out["levels"] = levels
     out["level"] = worst
     return out
 

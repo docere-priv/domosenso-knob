@@ -59,11 +59,16 @@ after the device, so a knob in an area may get the area's name in front):
 | entity | what | range | default |
 |---|---|---|---|
 | `number.<knob>_dim_after` | seconds without a touch or turn before the screen dims | 5-600 s | 20 |
+| `number.<knob>_off_after` | seconds without a touch or turn before the screen goes off, to save the battery; `0` never; at or below dim after the knob goes straight to off | 0-3600 s, step 5 | 60 |
 | `number.<knob>_dim_level` | backlight level when dimmed, mapped onto the visible range | 1-50 % | 10 |
 | `number.<knob>_active_brightness` | backlight level when in use (translation key `active_level`) | 10-100 % | 40 |
 | `number.<knob>_volume_step` | volume change per detent | 1-20 % | 1 |
 | `number.<knob>_brightness_step` | brightness change per detent | 1-25 % | 5 |
 | `select.<knob>_start_view` | the screen after a wake: `last` (last used), `_home` (overview), `mode:rooms`, `mode:climate`, `mode:media`, `mode:lights`, or a room's view `<area>/<view>` | | `last` |
+
+The screen has three states: active, dimmed after `dim_after`, off after `off_after` (the knob sends
+`off_after_s` in `knob_set_settings`, an additive key of protocol v1). The radar link switches the
+screen on and off on its own, independent of these timers.
 
 ### Per-room settings, quick actions and the radar link
 

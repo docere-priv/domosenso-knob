@@ -96,6 +96,9 @@ STRINGS: dict[str, dict[str, str]] = {
 CONF_DEVICE_ID = "device_id"
 CONF_ROOMS = "rooms"
 OPT_DIM_AFTER = "dim_after_s"
+# Seconds without a touch or turn before the screen goes off (0: never). At or below dim_after_s the
+# firmware goes straight to off.
+OPT_OFF_AFTER = "off_after_s"
 OPT_DIM_LEVEL = "dim_level"
 OPT_ACTIVE_LEVEL = "active_level"
 OPT_VOLUME_STEP = "volume_step"

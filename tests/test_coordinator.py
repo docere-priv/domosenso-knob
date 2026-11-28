@@ -458,3 +458,30 @@ async def test_turn_clears_values_dedupe(setup):
     await later(hass, 0.3)
     assert setup.knob.kinds() == ["set_values"]
     assert setup.knob.last("set_values")["media"]["volume"] == 30
+
+
+async def test_off_after_default_in_connect_payload(setup):
+    state = setup.hass.states.get("number.knob_one_off_after")
+    assert state.state == "60"
+    assert (state.attributes["min"], state.attributes["max"], state.attributes["step"]) == (0, 3600, 5)
+    await go_online(setup)
+    assert setup.knob.last("set_settings")["off_after_s"] == 60
+
+
+async def test_off_after_change_resends_settings_and_persists(setup):
+    hass = setup.hass
+    await go_online(setup)
+    setup.knob.clear()
+    await hass.services.async_call("number", "set_value", {"entity_id": "number.knob_one_off_after",
+                                                           "value": 0}, blocking=True)
+    assert setup.knob.kinds() == ["set_settings"]
+    assert setup.knob.last("set_settings")["off_after_s"] == 0  # 0: never off
+    assert setup.entry.options["off_after_s"] == 0
+    await hass.services.async_call("number", "set_value", {"entity_id": "number.knob_one_off_after",
+                                                           "value": 120}, blocking=True)
+    assert await hass.config_entries.async_reload(setup.entry.entry_id)
+    await hass.async_block_till_done()
+    await go_offline(setup)
+    await go_online(setup)
+    assert setup.knob.last("set_settings")["off_after_s"] == 120
+    assert hass.states.get("number.knob_one_off_after").state == "120"

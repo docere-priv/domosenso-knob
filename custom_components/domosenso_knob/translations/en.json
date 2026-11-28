@@ -20,6 +20,9 @@
       "dim_after": {
         "name": "Dim after"
       },
+      "off_after": {
+        "name": "Off after"
+      },
       "dim_level": {
         "name": "Dim level"
       },

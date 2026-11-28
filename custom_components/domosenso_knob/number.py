@@ -1,5 +1,5 @@
-"""Number settings: dim after (s), dim level (%), active brightness (%) and the volume and brightness
-steps per detent (%). The steps' ranges are the firmware's clamps (knob_ui.cpp set_settings)."""
+"""Number settings: dim after (s), off after (s, 0: never; at or below dim after the knob goes straight
+to off), dim level (%), active brightness (%) and the volume and brightness steps per detent (%). The steps' ranges are the firmware's clamps (knob_ui.cpp set_settings)."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -10,7 +10,8 @@ from homeassistant.const import PERCENTAGE, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import OPT_ACTIVE_LEVEL, OPT_BRIGHTNESS_STEP, OPT_DIM_AFTER, OPT_DIM_LEVEL, OPT_VOLUME_STEP
+from .const import (
+    OPT_ACTIVE_LEVEL, OPT_BRIGHTNESS_STEP, OPT_DIM_AFTER, OPT_DIM_LEVEL, OPT_OFF_AFTER, OPT_VOLUME_STEP)
 from .entity import KnobSettingEntity
 
 
@@ -23,10 +24,12 @@ class _Spec:
     high: int
     unit: str
     mode: NumberMode
+    step: int = 1
 
 
 SPECS = (
     _Spec("dim_after", OPT_DIM_AFTER, "dim_after_s", 5, 600, UnitOfTime.SECONDS, NumberMode.BOX),
+    _Spec("off_after", OPT_OFF_AFTER, "off_after_s", 0, 3600, UnitOfTime.SECONDS, NumberMode.BOX, 5),
     _Spec("dim_level", OPT_DIM_LEVEL, "dim_level", 1, 50, PERCENTAGE, NumberMode.SLIDER),
     _Spec("active_level", OPT_ACTIVE_LEVEL, "active_level", 10, 100, PERCENTAGE, NumberMode.SLIDER),
     _Spec("volume_step", OPT_VOLUME_STEP, "volume_step", 1, 20, PERCENTAGE, NumberMode.SLIDER),
@@ -40,8 +43,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry,
 
 
 class KnobNumber(KnobSettingEntity, NumberEntity):
-    _attr_native_step = 1
-
     def __init__(self, coordinator, spec: _Spec) -> None:
         super().__init__(coordinator, spec.key)
         self._spec = spec
@@ -49,11 +50,13 @@ class KnobNumber(KnobSettingEntity, NumberEntity):
         self._attr_native_max_value = spec.high
         self._attr_native_unit_of_measurement = spec.unit
         self._attr_mode = spec.mode
+        self._attr_native_step = spec.step
 
     @property
     def native_value(self) -> int:
         return getattr(self.coordinator.settings, self._spec.attr)
 
     async def async_set_native_value(self, value: float) -> None:
-        clamped = max(self._spec.low, min(self._spec.high, round(value)))
+        stepped = round(value / self._spec.step) * self._spec.step
+        clamped = max(self._spec.low, min(self._spec.high, stepped))
         await self.coordinator.async_update_settings(**{self._spec.option: clamped})

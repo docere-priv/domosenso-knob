@@ -20,6 +20,9 @@
       "dim_after": {
         "name": "Przyciemnij po"
       },
+      "off_after": {
+        "name": "Wyłącz po"
+      },
       "dim_level": {
         "name": "Poziom przyciemnienia"
       },

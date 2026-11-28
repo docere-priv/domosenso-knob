@@ -74,6 +74,7 @@ class QuickAction:
 @dataclass(frozen=True)
 class KnobSettings:
     dim_after_s: int = 20
+    off_after_s: int = 60
     dim_level: int = 10
     active_level: int = 40
     start_view: str = "last"

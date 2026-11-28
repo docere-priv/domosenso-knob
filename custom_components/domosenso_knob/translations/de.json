@@ -20,6 +20,9 @@
       "dim_after": {
         "name": "Dimmen nach"
       },
+      "off_after": {
+        "name": "Ausschalten nach"
+      },
       "dim_level": {
         "name": "Dimmstufe"
       },

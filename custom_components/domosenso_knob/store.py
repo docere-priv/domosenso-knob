@@ -6,7 +6,8 @@ entry, `.storage/domosenso_knob.<entry_id>`).
      "home_actions": [], "radar": {"enabled": false, "entity_id": null}}
 
 `media_player: null` is the default player (the rooms sensor's, else the area's); `scenes: null` is
-all the area's scenes in the default order. An action is {entity_id, label, icon, confirm}. An area
+all the area's scenes in the default order, and so is an empty list (no favourites left is not "no
+scenes": the Lights tap would do nothing). An action is {entity_id, label, icon, confirm}. An area
 with no entry has the defaults.
 
 The store is the truth: the last write wins, and the knob gets it on its next connect.
@@ -91,10 +92,13 @@ def _player(value: Any, where: str) -> str:
     return _entity(value, where, ("media_player",))
 
 
-def _scenes(value: Any, where: str) -> list[str]:
+def _scenes(value: Any, where: str) -> list[str] | None:
+    """The favourites, or None (all scenes) for an empty list. A "scene" is whatever the area's
+    scene list may hold and the knob can start: the home inputs' `scenes` may name scripts or
+    buttons too (model.area_scenes), and dispatch starts any of ACTION_DOMAINS."""
     if not isinstance(value, list):
         raise ValueError(f"{where}: a list of scenes is needed")
-    return list(dict.fromkeys(_entity(v, where, ("scene",)) for v in value))
+    return list(dict.fromkeys(_entity(v, where, ACTION_DOMAINS) for v in value)) or None
 
 
 _AREA_FIELDS: dict[str, Callable[[Any, str], Any]] = {
@@ -229,8 +233,10 @@ def resolve(data: Mapping[str, Any], exists: Callable[[str], bool], warned: set[
             quiet_unavailable: bool = False) -> dict:
     """The settings as the model uses them: an overridden player that Home Assistant no longer has,
     or that is unavailable or unknown (`unavailable`), falls back to the default (None), and so do
-    favourite scenes that are all gone (a gone one is left out of the list). The stored data keeps
-    the owner's choice, for when the entity comes back.
+    favourite scenes that are all gone (a gone one is left out of the list). A gone quick action is
+    not shown (the model leaves out what has no state) and a gone radar sensor follows nothing;
+    both are only warned about here. The stored data keeps the owner's choice, for when the entity
+    comes back.
 
     `warned` is the caller's memory, updated in place: each gone entity is warned about once until
     it comes back. `quiet_unavailable` (Home Assistant still starting): an unavailable player falls
@@ -260,6 +266,17 @@ def resolve(data: Mapping[str, Any], exists: Callable[[str], bool], warned: set[
                     gone[f"{area_id}:{scene}"] = (f"the favourite scene {scene} of area {area_id} is gone; "
                                                   + ("it is left out" if kept else "all scenes are used"))
             area["scenes"] = kept or None
+    lists = [("the apartment", view.get("home_actions", ()))]
+    lists += [(f"area {area_id}", area.get("actions", ())) for area_id, area in view.get("areas", {}).items()]
+    for where, actions in lists:
+        for action in actions or ():
+            entity = action.get("entity_id")
+            if entity and not exists(entity):
+                gone[f"action:{where}:{entity}"] = (f"the quick action {entity} of {where} is gone; "
+                                                    "it is not shown")
+    radar = (view.get("radar") or {}).get("entity_id") if (view.get("radar") or {}).get("enabled") else None
+    if radar and not exists(radar):
+        gone[f"radar:{radar}"] = f"the radar's presence sensor {radar} is gone; the screen only dims"
     for key, note in gone.items():
         if key not in warned and key not in quiet:
             warn(note)

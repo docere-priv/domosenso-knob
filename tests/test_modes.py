@@ -122,13 +122,14 @@ def test_values_climate_levels():
         return build_values(snap, build_model(snap, SETTINGS, "en"), area, "climate")["climate"]
 
     # Only the keys the room has.
-    assert climate("den") == {"temp": 22.5, "humidity": 48, "levels": {}, "level": "good"}
+    assert climate("den") == {"temp": 22.5, "humidity": 48, "levels": {}, "level": "good", "air_level": None}
     assert climate("den", **{"sensor.den_temperature": "26"})["level"] == "poor"
     assert climate("study")["level"] == "fair"  # CO2 950: from fair
     assert climate("study", **{"sensor.study_co2": "1300"})["level"] == "poor"
-    assert climate("study", **{"sensor.study_co2": "700"}) == {"co2": 700, "levels": {"co2": "good"}, "level": "good"}
+    assert climate("study", **{"sensor.study_co2": "700"}) == {"co2": 700, "levels": {"co2": "good"}, "level": "good",
+                                                               "air_level": "good"}
     # No limits for the porch: no level.
-    assert climate("porch") == {"temp": 7, "levels": {}, "level": None}
+    assert climate("porch") == {"temp": 7, "levels": {}, "level": None, "air_level": None}
     # The score is better when higher (falling): 70 is fair.
     snap = home(rooms=[{"id": "study", "air": {"score": "sensor.study_score"}}],
                 states={**limits, "sensor.study_score": st("70")})
@@ -186,8 +187,10 @@ def test_favourite_scenes_order_and_filter():
     snap = with_settings(home(), {"den": {"scenes": ["scene.den_film", "scene.gone", "scene.den_read"]}})
     scenes = build_model(snap, SETTINGS, "en")["light"]["den"]["scenes"]
     assert [s["id"] for s in scenes] == ["scene.den_film", "scene.den_read"]
-    # An empty list: no scenes; None: all of them, the default order.
-    assert build_model(with_settings(home(), {"den": {"scenes": []}}), SETTINGS, "en")["light"]["den"]["scenes"] == []
+    # An empty list is the default, as None: all of them, the default order (no favourites left
+    # must not leave the Lights tap with nothing).
+    empty = build_model(with_settings(home(), {"den": {"scenes": []}}), SETTINGS, "en")["light"]["den"]["scenes"]
+    assert [s["id"] for s in empty] == ["scene.den_read", "scene.den_film"]
     default = build_model(with_settings(home(), {"den": {"scenes": None}}), SETTINGS, "en")["light"]["den"]["scenes"]
     assert [s["id"] for s in default] == ["scene.den_read", "scene.den_film"]
 
@@ -415,6 +418,29 @@ def test_values_climate_per_reading_levels():
     assert den["levels"] == {} and den["level"] == "good"
 
 
+def test_air_level_leaves_out_temperature_and_humidity():
+    """A warm room with good air: the room's `level` is poor (temperature), its `air_level` good,
+    so the knob's "Air" line does not say poor. The tile summary carries both."""
+    limits = thresholds(climate_air_co2_fair=800, climate_air_co2_poor=1200,
+                        climate_air_study_temp_low=19, climate_air_study_temp_high=24)
+    snap = home(rooms=[{"id": "study", "climate": {"temperature": "sensor.study_t"}}],
+                states={**limits, "sensor.study_t": st("30", device_class="temperature"),
+                        "sensor.study_co2": st("600", device_class="carbon_dioxide")})
+    model = build_model(snap, SETTINGS, "en")
+    climate = build_values(snap, model, "study", "climate")["climate"]
+    assert climate["level"] == "poor" and climate["air_level"] == "good"
+    tile = build_values(snap, model, "study", "carousel")["summary"]
+    assert tile["level"] == "poor" and tile["air_level"] == "good"
+    # The worst air reading wins.
+    worse = home(rooms=[{"id": "study", "air": {"co2": "sensor.study_co2", "score": "sensor.study_score"}}],
+                 states={**thresholds(climate_air_co2_fair=800, climate_air_co2_poor=1200,
+                                      climate_air_score_fair=80, climate_air_score_poor=60),
+                         "sensor.study_co2": st("1300"), "sensor.study_score": st("85")})
+    assert build_values(worse, build_model(worse, SETTINGS, "en"), "study", "climate")["climate"]["air_level"] == "poor"
+    # No air reading with limits: no air_level in the summary.
+    assert "air_level" not in summary(home(), "den")
+
+
 def test_strings_have_climate_screen_keys():
     expected = {"en": ("humidity", "Air", "outside"), "de": ("Luftfeuchte", "Luft", "draußen"),
                 "pl": ("wilgotność", "Powietrze", "na zewnątrz")}
@@ -473,3 +499,15 @@ async def test_summary_change_pushes_values(hass):
     await hass.async_block_till_done()
     await later(hass, 0.3)
     assert ctx.knob.last("set_values")["summary"]["light"] == {"on": False}
+
+
+def test_climate_rooms_cut_inside_first():
+    """Above 16 climate rooms the inside rooms are cut, the outside one stays (last)."""
+    areas = [{"id": f"room{i}", "name": f"Room {i}"} for i in range(20)] + [{"id": "yard", "name": "Yard"}]
+    by_area = {a["id"]: [f"sensor.{a['id']}_t"] for a in areas}
+    states = {f"sensor.{a['id']}_t": st("20", device_class="temperature") for a in areas}
+    snap = home(areas=areas, entities_by_area=by_area, states=states, store={"areas": {"yard": {"type": "outside"}}})
+    rooms = build_model(snap, SETTINGS, "en")["climate_rooms"]
+    assert len(rooms) == 16
+    assert rooms[-1] == {"id": "yard", "label": "Yard", "outside": True}
+    assert [r["id"] for r in rooms[:-1]] == [f"room{i}" for i in range(15)]

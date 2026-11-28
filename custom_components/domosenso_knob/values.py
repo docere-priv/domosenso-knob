@@ -123,8 +123,10 @@ def _range_level(value: float, low: float | None, high: float | None) -> str | N
 
 def _climate(snapshot: Snapshot, area: str) -> dict:
     """The readings the area has (a gone one is null), `levels`: each air reading's own level (one
-    without a number or without its limits is left out), and `level`: the worst of all readings,
-    temperature and humidity included; null when no reading has both a number and its limits."""
+    without a number or without its limits is left out), `level`: the worst of all readings,
+    temperature and humidity included, and `air_level`: the worst of the air readings only (what
+    the knob's "Air" words say; a warm room with good air is not "Air poor"). Each level is null
+    when no reading it covers has both a number and its limits."""
     out: dict[str, Any] = {}
     levels: dict[str, str] = {}
     worst: str | None = None
@@ -147,13 +149,14 @@ def _climate(snapshot: Snapshot, area: str) -> dict:
             worst = found
     out["levels"] = levels
     out["level"] = worst
+    out["air_level"] = max(levels.values(), key=_RANK.__getitem__) if levels else None
     return out
 
 
 def _summary(snapshot: Snapshot, model: dict, area: str) -> dict:
-    """A room tile's discreet summary: only what the room has. Temperature, humidity and the room's
-    level from its Climate & air readings (when the lens shows it), its player's state (the title
-    while playing or paused) and its light."""
+    """A room tile's discreet summary: only what the room has. Temperature, humidity, the room's
+    level and its air level from its Climate & air readings (when the lens shows it), its player's
+    state (the title while playing or paused) and its light."""
     out: dict[str, Any] = {}
     if any(r["id"] == area for r in model.get("climate_rooms", ())):
         climate = _climate(snapshot, area)
@@ -164,6 +167,8 @@ def _summary(snapshot: Snapshot, model: dict, area: str) -> dict:
             out["humidity"] = round(climate["humidity"])
         if climate["level"]:
             out["level"] = climate["level"]
+        if climate["air_level"]:
+            out["air_level"] = climate["air_level"]
     if area in model.get("media", {}):
         full = _media(snapshot, model["media"][area]["entity"])
         out["media"] = {"state": full["state"]}

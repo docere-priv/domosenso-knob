@@ -65,8 +65,11 @@ quick actions and the radar link:
 ```
 
 - `media_player: null` is the default player (the rooms sensor's, else the area's); `scenes: null`
-  is all the area's scenes in the default order. A chosen player or scene that Home Assistant no
-  longer has falls back to the default, with one warning in the log.
+  (or an empty list) is all the area's scenes in the default order. A chosen player that Home
+  Assistant no longer has falls back to the default; a favourite scene that is gone is left out of
+  the list, and only when all of them are gone are all the area's scenes used. A quick action or a
+  radar sensor that is gone is not used. Each gone entity is warned about once in the log; the
+  store keeps the choice for when it comes back.
 - A quick action is `{entity_id, label, icon, confirm}`: one of your own `automation`, `script`,
   `scene`, `button` or `input_button` entities; an automation is started with
   `automation.trigger` and keeps its conditions. Up to 12 per list reach the knob.
@@ -104,11 +107,13 @@ logs the cut once.
 The model also lists `modes` (`rooms`, `climate`, `media`, `lights`, minus those with nothing in
 them), `climate_rooms` (the areas with a temperature, humidity or air sensor, outside last) and
 `light_rooms`. The pseudo-area `_media` is the area whose player plays, else the last one the knob
-used for media, else the first; it stays on the room it shows while that room plays. The last media
-room is kept in memory only, so a restart of Home Assistant or a reload forgets it. The `climate` view's level is the worst of the room's readings
-against climate-air's helpers (`input_number.climate_air_<reading>_fair|poor` and
-`input_number.climate_air_<room>_temp_low|high`, `humidity_low|high`), as Pocket judges them; without
-helpers it is null. A hidden area (not visible, or no views) is left out everywhere.
+used for media, else the first; it stays on the room it shows while that room plays. The last
+media room is kept in memory only, so a restart of Home Assistant or a reload forgets it. The
+`climate` view's `level` is the worst of the room's readings against climate-air's helpers
+(`input_number.climate_air_<reading>_fair|poor` and `input_number.climate_air_<room>_temp_low|high`,
+`humidity_low|high`), as Pocket judges them; `air_level` is the worst of the air readings alone
+(what the knob's "Air" line says), and `levels` each air reading's own. Without helpers they are
+null. A hidden area (not visible, or no views) is left out everywhere.
 
 ## Development
 

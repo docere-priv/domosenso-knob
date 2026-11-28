@@ -267,7 +267,8 @@ def area_scene_ids(snapshot: Snapshot, area_id: str) -> list[str]:
     """The area's scenes on the knob: the favourites in their order (those Home Assistant has),
     else all of them (area_scenes)."""
     favourites = knob_area(snapshot, area_id)["scenes"]
-    if isinstance(favourites, list):
+    # An empty list is the default too (store._scenes keeps it as None).
+    if isinstance(favourites, list) and favourites:
         return [s for s in favourites if s in snapshot.states]
     return area_scenes(snapshot, area_id)
 
@@ -428,8 +429,14 @@ def build_model(snapshot: Snapshot, settings: KnobSettings, lang: str, *,
 
     # The overview takes one slot of the carousel.
     entries = cuts.items("carousel", entries, MAX_CAROUSEL - 1)
-    # Outside last (a stable sort keeps the order within).
-    climate_rooms = cuts.items("climate rooms", sorted(climate_rooms, key=lambda r: r["outside"]), MAX_CLIMATE_ROOMS)
+    # Outside last (a stable sort keeps the order within); above the limit the inside rooms are cut
+    # first, so the outside reading stays.
+    inside = [r for r in climate_rooms if not r["outside"]]
+    outside = [r for r in climate_rooms if r["outside"]][:MAX_CLIMATE_ROOMS]
+    if len(inside) + len(outside) > MAX_CLIMATE_ROOMS:
+        cuts.notes.append(f"climate rooms: {len(climate_rooms)} cut to {MAX_CLIMATE_ROOMS} (inside rooms first)")
+        inside = inside[:MAX_CLIMATE_ROOMS - len(outside)]
+    climate_rooms = inside + outside
     light_rooms = cuts.items("light rooms", light_rooms, MAX_LIGHT_ROOMS)
     # What no list keeps does not travel: media follows the carousel, a light also the Lights mode.
     kept = {e["id"] for e in entries}

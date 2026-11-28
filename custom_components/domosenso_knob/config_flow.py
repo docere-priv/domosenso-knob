@@ -17,10 +17,13 @@ from .const import CONF_DEVICE_ID, DOMAIN, PROJECT_MANUFACTURER, PROJECT_MODEL
 def knob_devices(hass: HomeAssistant) -> list[dr.DeviceEntry]:
     """ESPHome devices with `project: name: domosenso.knob` (HA's ESPHome integration stores it
     as manufacturer "domosenso" and model "knob")."""
-    esphome_entries = {e.entry_id for e in hass.config_entries.async_entries("esphome")}
-    return [d for d in dr.async_get(hass).devices.values()
-            if d.manufacturer == PROJECT_MANUFACTURER and d.model == PROJECT_MODEL
-            and d.config_entries & esphome_entries]
+    registry = dr.async_get(hass)
+    found: dict[str, dr.DeviceEntry] = {}
+    for entry in hass.config_entries.async_entries("esphome"):
+        for device in dr.async_entries_for_config_entry(registry, entry.entry_id):
+            if device.manufacturer == PROJECT_MANUFACTURER and device.model == PROJECT_MODEL:
+                found.setdefault(device.id, device)
+    return list(found.values())
 
 
 class KnobConfigFlow(ConfigFlow, domain=DOMAIN):

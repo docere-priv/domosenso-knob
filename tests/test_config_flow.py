@@ -61,3 +61,10 @@ async def test_flow_skips_configured_knob(hass: HomeAssistant):
     result = await start(hass)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "no_devices"
+
+
+async def test_flow_uses_no_deprecated_registry_access(hass: HomeAssistant, caplog):
+    """HA 2026.9 reports `device_registry.devices` used as a mapping; it breaks in 2027.9."""
+    esphome_device(hass, "aa:00:00:00:00:01", "Knob one")
+    await start(hass)
+    assert "deprecated" not in caplog.text

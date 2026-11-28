@@ -177,6 +177,7 @@ class KnobCoordinator:
         self._store: Mapping[str, Any] | None = None
         self._store_failure_logged = False
         self._store_subscribed = False
+        self._logged_cuts: set[str] = set()  # firmware-limit cuts already warned about
         self._push_failure_logged = False
         self._listeners: list[Callable[[], None]] = []
         self._unsubs: list[Callable[[], None]] = []
@@ -296,7 +297,7 @@ class KnobCoordinator:
         return (self.hass.config.language or "en").split("-")[0]
 
     def _build_model(self) -> dict:
-        return build_model(self._snapshot(), self.settings, self._lang())
+        return build_model(self._snapshot(), self.settings, self._lang(), logged_cuts=self._logged_cuts)
 
     def start_view_options(self) -> list[str]:
         return start_view_options(self.model)

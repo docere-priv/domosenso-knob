@@ -367,3 +367,24 @@ async def test_unload_cancels_pending_calls(setup):
     assert await hass.config_entries.async_unload(setup.entry.entry_id)
     await hass.async_block_till_done()
     assert cancelled.is_set()
+
+
+async def test_coordinator_logs_each_cut_once(setup, caplog):
+    hass = setup.hass
+    for i in range(10):
+        entry = er.async_get(hass).async_get_or_create("scene", "demo", f"lounge_{i}")
+        er.async_get(hass).async_update_entity(entry.entity_id, area_id=setup.lounge.id)
+        hass.states.async_set(entry.entity_id, "unknown", {"friendly_name": f"Scene {i}"})
+    await go_online(setup)
+    for _ in range(3):
+        ar.async_get(hass).async_update(setup.lounge.id, name=f"Lounge {_}")
+        await hass.async_block_till_done()
+        await later(hass, 0.3)
+    notes = [r for r in caplog.records if "firmware limit" in r.getMessage()]
+    assert len(notes) == 1 and "10 cut to 8" in notes[0].getMessage()
+
+
+async def test_coordinator_uses_no_deprecated_registry_access(setup, caplog):
+    await go_online(setup)
+    await later(setup.hass, 1)
+    assert "deprecated" not in caplog.text

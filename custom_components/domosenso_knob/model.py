@@ -250,16 +250,27 @@ class _Cuts:
             return items[:limit]
         return items
 
-    def log(self) -> None:
+    def log(self, logged: set[str] | None = None) -> None:
+        """Warn about each cut; with `logged` (the caller's memory, updated in place) only about
+        the cuts not logged by the build before, so a cut warns once until it changes."""
         for note in self.notes:
-            _LOGGER.warning("Knob firmware limit applied: %s", note)
+            if logged is None or note not in logged:
+                _LOGGER.warning("Knob firmware limit applied: %s", note)
+        if logged is not None:
+            logged.clear()
+            logged.update(self.notes)
 
 
 # --- the model ----------------------------------------------------------------------------------
 
 
-def build_model(snapshot: Snapshot, settings: KnobSettings, lang: str) -> dict:
-    """The `model` variable of knob_set_model, as a dict (the caller JSON-encodes it)."""
+def build_model(snapshot: Snapshot, settings: KnobSettings, lang: str, *,
+                logged_cuts: set[str] | None = None) -> dict:
+    """The `model` variable of knob_set_model, as a dict (the caller JSON-encodes it).
+
+    `logged_cuts`: a set the caller keeps between builds; the firmware-limit warnings then name
+    each cut once until it changes. Without it every build warns.
+    """
     cuts = _Cuts()
     strings = STRINGS.get(lang, STRINGS["en"])
 
@@ -300,7 +311,7 @@ def build_model(snapshot: Snapshot, settings: KnobSettings, lang: str) -> dict:
                              "confirm": action.confirm})
     actions = {k: cuts.items(f"actions of {k}", v, MAX_ACTIONS) for k, v in actions.items()}
 
-    cuts.log()
+    cuts.log(logged_cuts)
     return {
         "v": PROTOCOL_VERSION,
         "lang": lang,

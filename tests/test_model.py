@@ -129,3 +129,35 @@ def test_model_keeps_automation_action(home):
     model = build_model(replace(home, states=states), settings, "en")
     assert model["actions"]["_home"] == [
         {"id": "automation.evening_mode", "label": "Evening", "icon": None, "confirm": False}]
+
+
+def _many_scenes(raw_home, count):
+    raw_home["rooms"][0]["scenes"] = [f"scene.s{i}" for i in range(count)]
+    for i in range(count):
+        raw_home["states"][f"scene.s{i}"] = {"state": "unknown", "attributes": {"friendly_name": f"Scene {i}"}}
+    return snapshot_from_dict(raw_home)
+
+
+def _cut_notes(caplog):
+    return [r.getMessage() for r in caplog.records if "firmware limit" in r.getMessage()]
+
+
+def test_model_logs_each_cut_once_until_it_changes(raw_home, caplog):
+    logged: set[str] = set()
+    with caplog.at_level("WARNING"):
+        for _ in range(3):  # rebuilds within seconds
+            build_model(_many_scenes(raw_home, 21), SETTINGS, "en", logged_cuts=logged)
+        assert len(_cut_notes(caplog)) == 1
+        assert "21 cut to 8" in _cut_notes(caplog)[0]
+        build_model(_many_scenes(raw_home, 22), SETTINGS, "en", logged_cuts=logged)
+        assert len(_cut_notes(caplog)) == 2  # the cut changed
+        build_model(_many_scenes(raw_home, 5), SETTINGS, "en", logged_cuts=logged)
+        build_model(_many_scenes(raw_home, 22), SETTINGS, "en", logged_cuts=logged)
+        assert len(_cut_notes(caplog)) == 3  # gone, then back: logged again
+
+
+def test_model_without_memory_logs_every_build(raw_home, caplog):
+    with caplog.at_level("WARNING"):
+        build_model(_many_scenes(raw_home, 21), SETTINGS, "en")
+        build_model(_many_scenes(raw_home, 21), SETTINGS, "en")
+    assert len(_cut_notes(caplog)) == 2

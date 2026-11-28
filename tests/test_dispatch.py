@@ -16,7 +16,8 @@ MODEL = {
     "actions": {
         "_home": [{"id": "script.movie_night", "label": "Movie", "icon": None, "confirm": False},
                   {"id": "scene.all_off", "label": "All off", "icon": None, "confirm": True},
-                  {"id": "button.doorbell_chime", "label": "Chime", "icon": None, "confirm": False}],
+                  {"id": "button.doorbell_chime", "label": "Chime", "icon": None, "confirm": False},
+                  {"id": "automation.evening_mode", "label": "Evening", "icon": None, "confirm": False}],
         "living_room": [{"id": "input_button.lamp_cycle", "label": "Cycle", "icon": None, "confirm": False}],
     },
 }
@@ -70,15 +71,17 @@ def test_tap_play_on_off_player_turns_it_on():
     assert event_to_calls(event("tap", target="next"), MODEL, SETTINGS, states=states) == []
 
 
-@pytest.mark.parametrize(("area", "target", "call"), [
-    ("_home", "script.movie_night", ("script", "turn_on")),
-    ("_home", "scene.all_off", ("scene", "turn_on")),
-    ("_home", "button.doorbell_chime", ("button", "press")),
-    ("living_room", "input_button.lamp_cycle", ("input_button", "press")),
+@pytest.mark.parametrize(("area", "target", "call", "extra"), [
+    ("_home", "script.movie_night", ("script", "turn_on"), {}),
+    ("_home", "scene.all_off", ("scene", "turn_on"), {}),
+    ("_home", "button.doorbell_chime", ("button", "press"), {}),
+    ("living_room", "input_button.lamp_cycle", ("input_button", "press"), {}),
+    # The automation's own conditions still apply.
+    ("_home", "automation.evening_mode", ("automation", "trigger"), {"skip_condition": False}),
 ])
-def test_action_by_domain(area, target, call):
+def test_action_by_domain(area, target, call, extra):
     assert event_to_calls(event("action", view="actions", target=target, area=area), MODEL, SETTINGS) == [
-        (*call, {"entity_id": target})]
+        (*call, {"entity_id": target, **extra})]
 
 
 def test_action_unknown_entity_calls_nothing():

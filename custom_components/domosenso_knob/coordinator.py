@@ -22,7 +22,6 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_SERVICE_REGISTERED, STATE_UNAVAILABLE
 from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -31,7 +30,7 @@ from homeassistant.helpers.event import async_track_state_change_event
 
 from .const import (
     ACTION_SET_MODEL, ACTION_SET_SETTINGS, ACTION_SET_VALUES, CONF_DEVICE_ID, CONF_ROOMS, DEBOUNCE_S,
-    EVENT_INPUT, HOME_ID, HOME_VIEW, OPT_ACTIONS, OPT_DIM_AFTER, OPT_DIM_LEVEL, OPT_START_VIEW,
+    DOMAIN, EVENT_INPUT, HOME_ID, HOME_VIEW, OPT_ACTIONS, OPT_DIM_AFTER, OPT_DIM_LEVEL, OPT_START_VIEW,
     POCKET_STORE_KEY, PROTOCOL_VERSION, START_LAST)
 from .dispatch import event_to_calls
 from .model import Area, EntityState, KnobSettings, QuickAction, Snapshot, build_model
@@ -178,6 +177,7 @@ class KnobCoordinator:
         self._store: Mapping[str, Any] | None = None
         self._store_failure_logged = False
         self._store_subscribed = False
+        self._push_failure_logged = False
         self._listeners: list[Callable[[], None]] = []
         self._unsubs: list[Callable[[], None]] = []
         self._unsub_models: Callable[[], None] | None = None
@@ -189,6 +189,10 @@ class KnobCoordinator:
                                            function=self._async_push_values)
         self._model_debouncer = Debouncer(hass, _LOGGER, cooldown=DEBOUNCE_S, immediate=False,
                                           function=self._async_refresh_model)
+
+    def _task(self, coro, name: str) -> None:
+        """A task owned by the config entry, so it is cancelled when the entry unloads."""
+        self.entry.async_create_background_task(self.hass, coro, f"{DOMAIN} {self.device_id} {name}")
 
     # -- the device --
 
@@ -276,7 +280,7 @@ class KnobCoordinator:
 
     @callback
     def _on_store(self) -> None:
-        self.hass.async_create_task(self._async_reload_store())
+        self._task(self._async_reload_store(), "reload store")
 
     async def _async_reload_store(self) -> None:
         self._store = await self._async_load_store()
@@ -352,7 +356,8 @@ class KnobCoordinator:
         self.connected = available
         if available:
             _LOGGER.debug("Knob %s connected", self.node)
-            self.hass.async_create_task(self.async_connect())
+            self._push_failure_logged = False
+            self._task(self.async_connect(), "connect")
         else:
             _LOGGER.debug("Knob %s disconnected", self.node)
             self._waiting_for_actions = False
@@ -377,7 +382,7 @@ class KnobCoordinator:
     def _on_service_registered(self, event: Event) -> None:
         if (self._waiting_for_actions and event.data.get("domain") == ESPHOME
                 and event.data.get("service") == self._action(ACTION_SET_MODEL)):
-            self.hass.async_create_task(self.async_connect())
+            self._task(self.async_connect(), "connect")
 
     @callback
     def _on_input(self, event: Event) -> None:
@@ -391,16 +396,16 @@ class KnobCoordinator:
         if isinstance(area, str) and area:
             self._focus = (area, view if isinstance(view, str) else "")
         if kind == "focus":
-            self.hass.async_create_task(self._async_push_values())
+            self._task(self._async_push_values(), "push values")
             return
         for domain, service, service_data in event_to_calls(data, self.model, self.settings,
                                                             states=_States(self.hass)):
-            self.hass.async_create_task(self._async_call(domain, service, service_data))
+            self._task(self._async_call(domain, service, service_data), f"{domain}.{service}")
 
     async def _async_call(self, domain: str, service: str, data: dict) -> None:
         try:
             await self.hass.services.async_call(domain, service, data, blocking=True)
-        except HomeAssistantError as err:
+        except Exception as err:  # noqa: BLE001 - HomeAssistantError, vol.Invalid, a bad integration
             _LOGGER.warning("Knob: %s.%s %s failed: %s", domain, service, data, err)
 
     # -- pushes --
@@ -414,8 +419,14 @@ class KnobCoordinator:
                                                                   separators=(",", ":"))
         try:
             await self.hass.services.async_call(ESPHOME, action, {variable: text}, blocking=True)
-        except HomeAssistantError as err:
-            _LOGGER.debug("Knob: %s.%s failed: %s", ESPHOME, action, err)
+        except Exception as err:  # noqa: BLE001 - HomeAssistantError, vol.Invalid, a bad integration
+            # Once per connection: a knob that refuses every push would flood the log.
+            if not self._push_failure_logged:
+                self._push_failure_logged = True
+                _LOGGER.warning("Knob: %s.%s failed (further failures until the next reconnect "
+                                "are logged at debug): %s", ESPHOME, action, err)
+            else:
+                _LOGGER.debug("Knob: %s.%s failed: %s", ESPHOME, action, err)
             return False
         return True
 

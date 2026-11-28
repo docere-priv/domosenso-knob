@@ -303,3 +303,67 @@ async def test_pocket_store_failure_logs_once(hass, caplog):
         assert await coordinator._async_load_store() is None
     notes = [r for r in caplog.records if "home store" in r.getMessage()]
     assert len(notes) == 1 and notes[0].levelname == "INFO"
+
+
+def turn(ctx, value="42"):
+    ctx.hass.bus.async_fire(EVENT_INPUT, {"device_id": ctx.device.id, "knob": "knob-one",
+                                          "area": ctx.lounge.id, "view": "media", "kind": "turn",
+                                          "target": "", "value": value})
+
+
+async def test_invalid_service_data_is_logged_not_raised(setup, caplog):
+    import voluptuous as vol
+    hass = setup.hass
+
+    async def refuse(call):
+        raise vol.Invalid("bad volume")
+
+    hass.services.async_register("media_player", "volume_set", refuse)
+    await go_online(setup)
+    turn(setup)
+    await hass.async_block_till_done()
+    notes = [r for r in caplog.records if "volume_set" in r.getMessage()]
+    assert notes and notes[0].levelname == "WARNING"
+
+
+async def test_failed_push_warns_once_per_connection(setup, caplog):
+    from homeassistant.exceptions import HomeAssistantError
+    hass = setup.hass
+
+    async def fail(call):
+        raise HomeAssistantError("knob busy")
+
+    hass.services.async_register("esphome", f"{NODE}_knob_set_values", fail)
+
+    def warnings():
+        return [r for r in caplog.records if r.levelname == "WARNING" and "knob_set_values" in r.getMessage()]
+
+    await go_online(setup)
+    await focus(setup, setup.lounge.id, "media")
+    await focus(setup, setup.lounge.id, "light")
+    assert len(warnings()) == 1
+    await go_offline(setup)
+    await go_online(setup)
+    assert len(warnings()) == 2
+
+
+async def test_unload_cancels_pending_calls(setup):
+    import asyncio
+    hass = setup.hass
+    started, cancelled = asyncio.Event(), asyncio.Event()
+
+    async def slow(call):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    hass.services.async_register("media_player", "volume_set", slow)
+    await go_online(setup)
+    turn(setup)
+    await started.wait()
+    assert await hass.config_entries.async_unload(setup.entry.entry_id)
+    await hass.async_block_till_done()
+    assert cancelled.is_set()

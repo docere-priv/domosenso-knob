@@ -22,11 +22,15 @@ _LOGGER = logging.getLogger(__name__)
 Call = tuple[str, str, dict]
 
 _TAPS = {"play": "media_play_pause", "next": "media_next_track", "prev": "media_previous_track"}
-_ACTION_SERVICES = {
-    "script": "turn_on",
-    "scene": "turn_on",
-    "button": "press",
-    "input_button": "press",
+# A quick action is a shortcut to the home's own automations, scripts, scenes or buttons:
+# domain -> (service, extra data).
+_ACTION_SERVICES: dict[str, tuple[str, dict]] = {
+    "script": ("turn_on", {}),
+    "scene": ("turn_on", {}),
+    "button": ("press", {}),
+    "input_button": ("press", {}),
+    # The automation's own conditions still apply.
+    "automation": ("trigger", {"skip_condition": False}),
 }
 SOURCE_PREFIX = "source:"
 
@@ -104,7 +108,8 @@ def _action(event: Mapping[str, Any], model: Mapping[str, Any], states) -> list[
     if target not in offered or domain not in _ACTION_SERVICES:
         _LOGGER.debug("Knob action %r is not offered by the model; nothing called", target)
         return []
-    return [(domain, _ACTION_SERVICES[domain], {"entity_id": target})]
+    service, extra = _ACTION_SERVICES[domain]
+    return [(domain, service, {"entity_id": target, **extra})]
 
 
 def event_to_calls(event: Mapping[str, Any], model: Mapping[str, Any], settings: KnobSettings, *,

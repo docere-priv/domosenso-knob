@@ -5,7 +5,7 @@ import pytest
 
 from custom_components.domosenso_knob.const import MAX_CAROUSEL, MAX_LABEL
 from custom_components.domosenso_knob.model import (
-    KnobSettings, QuickAction, build_model, snapshot_from_dict)
+    EntityState, KnobSettings, QuickAction, build_model, snapshot_from_dict)
 
 SETTINGS = KnobSettings()
 
@@ -121,3 +121,11 @@ def test_model_drops_deleted_light_and_player(home):
 
 def test_model_version(home):
     assert build_model(home, SETTINGS, "en")["v"] == 1
+
+
+def test_model_keeps_automation_action(home):
+    states = {**home.states, "automation.evening_mode": EntityState("on")}
+    settings = KnobSettings(actions=(QuickAction("automation.evening_mode", "Evening"),))
+    model = build_model(replace(home, states=states), settings, "en")
+    assert model["actions"]["_home"] == [
+        {"id": "automation.evening_mode", "label": "Evening", "icon": None, "confirm": False}]

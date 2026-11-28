@@ -65,17 +65,29 @@ def test_values_light_on_without_brightness_attr(home):
 
 def test_values_overview_playing(home):
     v = values(home, "_home", "overview")
-    assert v["overview"]["playing"] == "Living room speaker · playing"
-    # The name and the state apart, for the knob to translate the state (strings["playing"]).
-    assert (v["overview"]["player"], v["overview"]["player_state"]) == ("Living room speaker", "playing")
+    # The player is named by its room (the model's area label), not by its entity's name.
+    assert v["overview"]["playing"] == "Living room · playing"
+    # The room and the state apart, for the knob to translate the state (strings["playing"]).
+    assert (v["overview"]["player"], v["overview"]["player_state"]) == ("Living room", "playing")
+    assert v["overview"]["title"] == "Paper Lanterns"
     assert set(v) == {"area", "view", "overview"}
 
 
 def test_values_overview_first_player_when_none_playing(home):
     v = values(home, "_home", "overview",
-               **{"media_player.living_room_speaker": ("paused", {"friendly_name": "Living room speaker"})})
-    assert v["overview"]["playing"] == "Living room speaker · paused"
-    assert v["overview"]["player_state"] == "paused"
+               **{"media_player.living_room_speaker": ("paused", {"friendly_name": "Virtual audio",
+                                                                 "media_title": "Song B"})})
+    assert v["overview"]["playing"] == "Living room · paused"
+    assert v["overview"]["player_state"] == "paused" and v["overview"]["title"] == "Song B"
+
+
+def test_values_overview_idle_player_has_no_title(home):
+    o = values(home, "_home", "overview",
+               **{"media_player.living_room_speaker": ("idle", {"friendly_name": "Virtual audio",
+                                                               "media_title": "stale"}),
+                  "media_player.bedroom_speaker": ("idle", {})})["overview"]
+    assert (o["player"], o["player_state"]) == ("Living room", "idle")
+    assert "title" not in o
 
 
 def test_values_overview_sensors(home):

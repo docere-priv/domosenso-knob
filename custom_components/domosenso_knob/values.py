@@ -79,14 +79,19 @@ def _reading(snapshot: Snapshot, section: str, key: str) -> int | float | None:
     return None
 
 
-def _overview_player(snapshot: Snapshot, model: dict) -> tuple[str, str] | None:
-    """(name, state) of the first playing player of the model, else of the first."""
-    players = [entry["entity"] for area in model["carousel"] if (entry := model["media"].get(area["id"]))]
-    states = [(p, snapshot.states[p]) for p in players if p in snapshot.states]
+def _overview_player(snapshot: Snapshot, model: dict) -> tuple[str, str, str | None] | None:
+    """(room label, state, title) of the first playing player of the model, else of the first.
+    The player is named by its room (the carousel's label): an entity's own name ("virtual audio")
+    can mean nothing to the person holding the knob. The title only while playing or paused."""
+    rooms = [(area["label"], entry["entity"]) for area in model["carousel"]
+             if (entry := model["media"].get(area["id"]))]
+    states = [(label, snapshot.states[p]) for label, p in rooms if p in snapshot.states]
     pick = next((s for s in states if s[1].state == "playing"), states[0] if states else None)
     if pick is None:
         return None
-    return (pick[1].attributes.get("friendly_name") or pick[0], pick[1].state)
+    label, state = pick
+    title = state.attributes.get("media_title") if state.state in ("playing", "paused") else None
+    return (label, state.state, title if isinstance(title, str) and title else None)
 
 
 # --- Climate & air: the levels of Pocket's lib/level.js, from climate-air's helpers ---------------
@@ -189,12 +194,15 @@ def build_values(snapshot: Snapshot, model: dict, area: str, view: str, *, media
             "temp": _reading(snapshot, "climate", "temperature"),
             "co2": _reading(snapshot, "air", "co2"),
             "aq": _reading(snapshot, "air", "score"),
-            # `player` and `player_state` let the knob translate the state through the model's
-            # strings; `playing` ("<name> · <state>", untranslated) stays for older firmware.
+            # `player` (the room's label) and `player_state` let the knob translate the state
+            # through the model's strings; `playing` ("<room> · <state>", untranslated) stays for
+            # older firmware.
             "playing": f"{player[0]} · {player[1]}" if player else None,
             "player": player[0] if player else None,
             "player_state": player[1] if player else None,
         }
+        if player and player[2]:
+            out["overview"]["title"] = player[2]
     elif view == "media" and area == MEDIA_ID:
         resolved = resolve_media_area(model, snapshot.states, media_last)
         out["media"] = _media(snapshot, model["media"][resolved]["entity"] if resolved else None)

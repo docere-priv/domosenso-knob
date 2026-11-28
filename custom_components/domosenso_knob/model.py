@@ -71,9 +71,9 @@ class QuickAction:
 class KnobSettings:
     dim_after_s: int = 20
     dim_level: int = 10
-    active_level: int = 70
+    active_level: int = 40
     start_view: str = "last"
-    volume_step: int = 2
+    volume_step: int = 1
     brightness_step: int = 5
     actions: tuple[QuickAction, ...] = ()
 

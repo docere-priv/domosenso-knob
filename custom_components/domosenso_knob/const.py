@@ -10,7 +10,7 @@ PROTOCOL_VERSION = 1
 # What the firmware can draw. The integration cuts longer lists and labels and logs it.
 MAX_CAROUSEL = 16
 MAX_ACTIONS = 12
-MAX_SCENES = 8
+MAX_SCENES = 24
 MAX_SOURCES = 8
 MAX_LABEL = 48
 
@@ -51,6 +51,7 @@ CONF_DEVICE_ID = "device_id"
 CONF_ROOMS = "rooms"
 OPT_DIM_AFTER = "dim_after_s"
 OPT_DIM_LEVEL = "dim_level"
+OPT_ACTIVE_LEVEL = "active_level"
 OPT_START_VIEW = "start_view"
 OPT_ACTIONS = "actions"
 

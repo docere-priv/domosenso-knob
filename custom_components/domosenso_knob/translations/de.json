@@ -22,6 +22,9 @@
       },
       "dim_level": {
         "name": "Dimmstufe"
+      },
+      "active_level": {
+        "name": "Aktive Helligkeit"
       }
     },
     "select": {

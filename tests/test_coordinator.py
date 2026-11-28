@@ -116,6 +116,7 @@ async def test_connect_sends_model_settings_values(setup):
     assert [c["id"] for c in model["carousel"]] == ["_home", setup.lounge.id]
     assert model["media"][setup.lounge.id]["entity"] == SPEAKER
     assert settings["dim_after_s"] == 20 and settings["start_view"] == "last"
+    assert (settings["active_level"], settings["volume_step"], settings["brightness_step"]) == (40, 1, 5)
     assert values["area"] == "_home" and "overview" in values
 
 
@@ -371,7 +372,7 @@ async def test_unload_cancels_pending_calls(setup):
 
 async def test_coordinator_logs_each_cut_once(setup, caplog):
     hass = setup.hass
-    for i in range(10):
+    for i in range(26):
         entry = er.async_get(hass).async_get_or_create("scene", "demo", f"lounge_{i}")
         er.async_get(hass).async_update_entity(entry.entity_id, area_id=setup.lounge.id)
         hass.states.async_set(entry.entity_id, "unknown", {"friendly_name": f"Scene {i}"})
@@ -381,7 +382,7 @@ async def test_coordinator_logs_each_cut_once(setup, caplog):
         await hass.async_block_till_done()
         await later(hass, 0.3)
     notes = [r for r in caplog.records if "firmware limit" in r.getMessage()]
-    assert len(notes) == 1 and "10 cut to 8" in notes[0].getMessage()
+    assert len(notes) == 1 and "26 cut to 24" in notes[0].getMessage()
 
 
 async def test_coordinator_uses_no_deprecated_registry_access(setup, caplog):
@@ -428,3 +429,24 @@ async def test_rooms_sensor_invalid_falls_back_and_logs_once(setup, caplog):
     notes = [r for r in caplog.records if "knob_home_rooms" in r.getMessage() and "not valid" in r.getMessage()]
     assert len(notes) == 1 and notes[0].levelname == "INFO"
     assert setup.knob.last("set_model")["media"][setup.lounge.id]["entity"] == SPEAKER
+
+
+async def test_active_level_change_resends_settings(setup):
+    hass = setup.hass
+    state = hass.states.get("number.knob_one_active_brightness")
+    assert state.state == "40"
+    assert (state.attributes["min"], state.attributes["max"], state.attributes["step"]) == (10, 100, 1)
+    await go_online(setup)
+    setup.knob.clear()
+    await hass.services.async_call("number", "set_value", {"entity_id": "number.knob_one_active_brightness",
+                                                           "value": 55}, blocking=True)
+    assert setup.knob.kinds() == ["set_settings"]
+    assert setup.knob.last("set_settings")["active_level"] == 55
+    assert setup.entry.options["active_level"] == 55
+
+
+@pytest.mark.parametrize("area", [5, ["lounge"], {"id": "lounge"}])
+def test_rooms_with_non_string_area_are_invalid(area):
+    from custom_components.domosenso_knob.coordinator import rooms_from_attribute
+    assert rooms_from_attribute([{"id": "lounge", "area": area}]) is None
+    assert rooms_from_attribute([{"id": "lounge", "area": "den"}, {"id": "hall"}]) is not None

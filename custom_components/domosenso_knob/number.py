@@ -1,4 +1,4 @@
-"""Number settings: dim after (s) and dim level (%)."""
+"""Number settings: dim after (s), dim level (%) and active brightness (%)."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -9,7 +9,7 @@ from homeassistant.const import PERCENTAGE, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import OPT_DIM_AFTER, OPT_DIM_LEVEL
+from .const import OPT_ACTIVE_LEVEL, OPT_DIM_AFTER, OPT_DIM_LEVEL
 from .entity import KnobSettingEntity
 
 
@@ -27,6 +27,7 @@ class _Spec:
 SPECS = (
     _Spec("dim_after", OPT_DIM_AFTER, "dim_after_s", 5, 600, UnitOfTime.SECONDS, NumberMode.BOX),
     _Spec("dim_level", OPT_DIM_LEVEL, "dim_level", 1, 50, PERCENTAGE, NumberMode.SLIDER),
+    _Spec("active_level", OPT_ACTIVE_LEVEL, "active_level", 10, 100, PERCENTAGE, NumberMode.SLIDER),
 )
 
 

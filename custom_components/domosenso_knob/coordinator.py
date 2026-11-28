@@ -30,7 +30,7 @@ from homeassistant.helpers.event import async_track_state_change_event
 
 from .const import (
     ACTION_SET_MODEL, ACTION_SET_SETTINGS, ACTION_SET_VALUES, CONF_DEVICE_ID, CONF_ROOMS, DEBOUNCE_S,
-    DOMAIN, EVENT_INPUT, HOME_ID, HOME_VIEW, OPT_ACTIONS, OPT_DIM_AFTER, OPT_DIM_LEVEL, OPT_START_VIEW,
+    DOMAIN, EVENT_INPUT, HOME_ID, HOME_VIEW, OPT_ACTIONS, OPT_ACTIVE_LEVEL, OPT_DIM_AFTER, OPT_DIM_LEVEL, OPT_START_VIEW,
     POCKET_STORE_KEY, PROTOCOL_VERSION, ROOMS_ATTRIBUTE, ROOMS_ENTITY, START_LAST)
 from .dispatch import event_to_calls
 from .model import Area, EntityState, KnobSettings, QuickAction, Snapshot, build_model
@@ -80,6 +80,7 @@ def settings_from_options(options: Mapping[str, Any]) -> KnobSettings:
         defaults,
         dim_after_s=int(options.get(OPT_DIM_AFTER, defaults.dim_after_s)),
         dim_level=int(options.get(OPT_DIM_LEVEL, defaults.dim_level)),
+        active_level=int(options.get(OPT_ACTIVE_LEVEL, defaults.active_level)),
         start_view=str(options.get(OPT_START_VIEW, defaults.start_view)),
         actions=actions)
 
@@ -154,10 +155,12 @@ def model_entities(model: Mapping[str, Any]) -> set[str]:
 
 def rooms_from_attribute(value: Any) -> tuple[Mapping[str, Any], ...] | None:
     """The rooms list of sensor.knob_home_rooms, or None when it is not one: a list of mappings,
-    each with a string `id` (the rest is read leniently by the model)."""
+    each with a string `id` and, if it has one, a string `area` (the rest is read leniently by
+    the model)."""
     if not isinstance(value, (list, tuple)):
         return None
-    if not all(isinstance(r, Mapping) and isinstance(r.get("id"), str) and r["id"] for r in value):
+    if not all(isinstance(r, Mapping) and isinstance(r.get("id"), str) and r["id"]
+               and isinstance(r.get("area", ""), str) for r in value):
         return None
     return tuple(value)
 

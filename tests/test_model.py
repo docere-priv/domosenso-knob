@@ -3,7 +3,7 @@ from dataclasses import replace
 
 import pytest
 
-from custom_components.domosenso_knob.const import MAX_CAROUSEL, MAX_LABEL
+from custom_components.domosenso_knob.const import MAX_CAROUSEL, MAX_LABEL, MAX_SCENES
 from custom_components.domosenso_knob.model import (
     EntityState, KnobSettings, QuickAction, build_model, snapshot_from_dict)
 
@@ -104,12 +104,12 @@ def test_model_applies_limits(raw_home, caplog):
 
 def test_model_limits_scenes_and_sources(raw_home):
     raw_home["states"]["media_player.living_room_speaker"]["attributes"]["source_list"] = [f"S{i}" for i in range(12)]
-    raw_home["rooms"][0]["scenes"] = [f"scene.s{i}" for i in range(12)]
-    for i in range(12):
+    raw_home["rooms"][0]["scenes"] = [f"scene.s{i}" for i in range(30)]
+    for i in range(30):
         raw_home["states"][f"scene.s{i}"] = {"state": "unknown", "attributes": {"friendly_name": f"Scene {i}"}}
     model = build_model(snapshot_from_dict(raw_home), SETTINGS, "en")
     assert len(model["media"]["living_room"]["sources"]) == 8
-    assert len(model["light"]["living_room"]["scenes"]) == 8
+    assert len(model["light"]["living_room"]["scenes"]) == MAX_SCENES == 24
 
 
 def test_model_drops_deleted_light_and_player(home):
@@ -146,20 +146,20 @@ def test_model_logs_each_cut_once_until_it_changes(raw_home, caplog):
     logged: set[str] = set()
     with caplog.at_level("WARNING"):
         for _ in range(3):  # rebuilds within seconds
-            build_model(_many_scenes(raw_home, 21), SETTINGS, "en", logged_cuts=logged)
+            build_model(_many_scenes(raw_home, 30), SETTINGS, "en", logged_cuts=logged)
         assert len(_cut_notes(caplog)) == 1
-        assert "21 cut to 8" in _cut_notes(caplog)[0]
-        build_model(_many_scenes(raw_home, 22), SETTINGS, "en", logged_cuts=logged)
+        assert "30 cut to 24" in _cut_notes(caplog)[0]
+        build_model(_many_scenes(raw_home, 31), SETTINGS, "en", logged_cuts=logged)
         assert len(_cut_notes(caplog)) == 2  # the cut changed
         build_model(_many_scenes(raw_home, 5), SETTINGS, "en", logged_cuts=logged)
-        build_model(_many_scenes(raw_home, 22), SETTINGS, "en", logged_cuts=logged)
+        build_model(_many_scenes(raw_home, 31), SETTINGS, "en", logged_cuts=logged)
         assert len(_cut_notes(caplog)) == 3  # gone, then back: logged again
 
 
 def test_model_without_memory_logs_every_build(raw_home, caplog):
     with caplog.at_level("WARNING"):
-        build_model(_many_scenes(raw_home, 21), SETTINGS, "en")
-        build_model(_many_scenes(raw_home, 21), SETTINGS, "en")
+        build_model(_many_scenes(raw_home, 30), SETTINGS, "en")
+        build_model(_many_scenes(raw_home, 30), SETTINGS, "en")
     assert len(_cut_notes(caplog)) == 2
 
 
@@ -169,3 +169,13 @@ def test_model_room_lights_as_entity_objects(home):
                   for r in home.rooms)
     model = build_model(replace(home, rooms=rooms), SETTINGS, "en")
     assert model["light"]["office"]["entity"] == "light.office"
+
+
+def test_model_keeps_21_scenes(raw_home):
+    # A living room with 21 scenes keeps them all (the owner's last one was cut at 8).
+    model = build_model(_many_scenes(raw_home, 21), SETTINGS, "en")
+    assert len(model["light"]["living_room"]["scenes"]) == 21
+
+
+def test_settings_defaults():
+    assert (SETTINGS.volume_step, SETTINGS.brightness_step, SETTINGS.active_level) == (1, 5, 40)

@@ -22,6 +22,9 @@
       },
       "dim_level": {
         "name": "Dim level"
+      },
+      "active_level": {
+        "name": "Active brightness"
       }
     },
     "select": {

@@ -22,6 +22,9 @@
       },
       "dim_level": {
         "name": "Poziom przyciemnienia"
+      },
+      "active_level": {
+        "name": "Jasność aktywna"
       }
     },
     "select": {

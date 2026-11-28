@@ -55,3 +55,17 @@ async def test_radar_disabled_sends_nothing(setup):
     hass.states.async_set(RADAR, "off")
     await hass.async_block_till_done()
     assert screens(setup) == []
+
+
+async def test_radar_back_from_unavailable_does_not_switch_off(setup):
+    """Only a real on -> off switches the screen off: a sensor coming back as off says nothing."""
+    hass = setup.hass
+    for state in ("unavailable", "off", "unknown", "off"):
+        hass.states.async_set(RADAR, state)
+        await hass.async_block_till_done()
+    assert screens(setup) == []
+    hass.states.async_set(RADAR, "on")
+    await hass.async_block_till_done()
+    hass.states.async_set(RADAR, "off")
+    await hass.async_block_till_done()
+    assert screens(setup) == ["on", "off"]

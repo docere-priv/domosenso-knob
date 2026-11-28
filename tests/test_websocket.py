@@ -155,3 +155,17 @@ async def test_migrates_text_quick_actions_into_store(hass, hass_storage):
     assert len(ctx.entry.runtime_data.store_data["home_actions"]) == 1
     await go_online(ctx)
     assert ctx.knob.last("set_model")["actions"]["_home"][0]["id"] == "automation.x"
+
+
+async def test_migration_drops_only_bad_actions(hass, caplog):
+    hass.states.async_set("script.film_night", "off")
+    old = [{"entity_id": "script.film_night", "label": "Film"}, {"label": "no entity"},
+           {"entity_id": "light.lounge", "label": "Not an action"},
+           {"entity_id": "script.reading", "label": "Read", "area": "lounge_area"}]
+    ctx = await make_setup(hass, options={"actions": old})
+    data = ctx.entry.runtime_data.store_data
+    assert [a["entity_id"] for a in data["home_actions"]] == ["script.film_night"]
+    assert [a["entity_id"] for a in data["areas"]["lounge_area"]["actions"]] == ["script.reading"]
+    dropped = [r for r in caplog.records if r.levelname == "WARNING" and "dropped" in r.getMessage()]
+    assert len(dropped) == 2
+    assert "actions" not in ctx.entry.options

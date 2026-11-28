@@ -31,14 +31,14 @@ from homeassistant.helpers.event import async_track_state_change_event
 
 from .const import (
     ACTION_SET_MODEL, ACTION_SET_SCREEN, ACTION_SET_SETTINGS, ACTION_SET_VALUES, CONF_DEVICE_ID, CONF_ROOMS,
-    DEBOUNCE_S, DOMAIN, EVENT_INPUT, HOME_ID, HOME_VIEW, OPT_ACTIVE_LEVEL, OPT_BRIGHTNESS_STEP, OPT_DIM_AFTER,
-    OPT_DIM_LEVEL, OPT_START_VIEW, OPT_VOLUME_STEP, POCKET_STORE_KEY, PROTOCOL_VERSION, ROOMS_ATTRIBUTE,
-    ROOMS_ENTITY, START_LAST)
+    AIR_LIMIT, COMFORT_LIMIT, DEBOUNCE_S, DOMAIN, EVENT_INPUT, HOME_ID, HOME_VIEW, MEDIA_ID, OPT_ACTIVE_LEVEL,
+    OPT_BRIGHTNESS_STEP, OPT_DIM_AFTER, OPT_DIM_LEVEL, OPT_START_VIEW, OPT_VOLUME_STEP, POCKET_STORE_KEY,
+    PROTOCOL_VERSION, ROOMS_ATTRIBUTE, ROOMS_ENTITY, START_LAST, START_MODES)
 from .dispatch import event_to_calls
 from .model import (
-    GONE, Area, EntityState, KnobSettings, QuickAction, Snapshot, area_name, area_scenes, build_model,
-    chosen_light, chosen_player, ordered_area_ids)
-from .store import ACTION_DOMAINS, DEFAULTS, KnobStore, area_settings, resolve, store_entities
+    GONE, Area, EntityState, KnobSettings, QuickAction, Snapshot, area_name, area_player, area_scenes,
+    build_model, chosen_light, climate_sensors, comfort_room, ordered_area_ids, resolve_media_area)
+from .store import ACTION_DOMAINS, DEFAULTS, KnobStore, resolve, store_entities
 from .values import build_values
 
 _LOGGER = logging.getLogger(__name__)
@@ -47,28 +47,6 @@ ESPHOME = "esphome"
 
 
 # --- settings in the config entry's options ----------------------------------------------------
-
-
-def actions_from_list(raw: Any) -> tuple[QuickAction, ...]:
-    """Quick actions from their JSON form: [{entity_id, label, icon?, confirm?, area?}] (the
-    prototype's text entity, read once by the migration into the store).
-
-    Raises ValueError for anything else.
-    """
-    if not isinstance(raw, list):
-        raise ValueError("quick actions must be a JSON list")
-    out = []
-    for item in raw:
-        if not isinstance(item, Mapping) or not isinstance(item.get("entity_id"), str) or "." not in item["entity_id"]:
-            raise ValueError(f"a quick action needs an entity_id: {item!r}")
-        label = item.get("label")
-        out.append(QuickAction(
-            entity_id=item["entity_id"],
-            label=label if isinstance(label, str) and label else item["entity_id"],
-            icon=item.get("icon") if isinstance(item.get("icon"), str) else None,
-            confirm=bool(item.get("confirm", False)),
-            area=item.get("area") if isinstance(item.get("area"), str) else None))
-    return tuple(out)
 
 
 def actions_from_store(data: Mapping[str, Any]) -> tuple[QuickAction, ...]:
@@ -136,7 +114,8 @@ class _States(Mapping[str, EntityState]):
         return self._hass.states.async_entity_ids_count()
 
 
-def snapshot_from_hass(hass: HomeAssistant, rooms: tuple, store: Mapping[str, Any] | None) -> Snapshot:
+def snapshot_from_hass(hass: HomeAssistant, rooms: tuple, store: Mapping[str, Any] | None,
+                       settings: Mapping[str, Any] | None = None) -> Snapshot:
     """The Snapshot the core needs: shown entities by area, as Pocket's home-model.js places them
     (`shown` and `areaOfEntity`): not hidden, not disabled, no entity category; the entity's own
     area, else its device's, unless the device is disabled."""
@@ -153,7 +132,7 @@ def snapshot_from_hass(hass: HomeAssistant, rooms: tuple, store: Mapping[str, An
             by_area.setdefault(area, []).append(entry.entity_id)
     areas = tuple(Area(a.id, a.name) for a in ar.async_get(hass).async_list_areas())
     return Snapshot(areas=areas, entities_by_area={k: tuple(v) for k, v in by_area.items()},
-                    states=_States(hass), rooms=tuple(rooms), store=store)
+                    states=_States(hass), rooms=tuple(rooms), store=store, settings=settings)
 
 
 def model_entities(model: Mapping[str, Any]) -> set[str]:
@@ -207,7 +186,7 @@ def changes_model(old: Any, new: Any) -> bool:
 
 
 def start_view_options(model: Mapping[str, Any]) -> list[str]:
-    options = [START_LAST, HOME_ID]
+    options = [START_LAST, HOME_ID, *START_MODES]
     for entry in model.get("carousel", ()):
         options.extend(f"{entry['id']}/{view}" for view in entry.get("views", ()))
     return options
@@ -233,6 +212,7 @@ class KnobCoordinator:
         self.model: dict = {}
         self.connected = False
         self._focus: tuple[str, str] = (HOME_ID, HOME_VIEW)
+        self._media_last: str | None = None  # the last area the knob used for media
         self._waiting_for_actions = False
         self._store: Mapping[str, Any] | None = None
         self._store_failure_logged = False
@@ -382,15 +362,21 @@ class KnobCoordinator:
         return rooms
 
     def _snapshot(self) -> Snapshot:
-        return snapshot_from_hass(self.hass, self._rooms(), self._store)
+        return snapshot_from_hass(self.hass, self._rooms(), self._store, self.store_view)
 
     def _lang(self) -> str:
         return (self.hass.config.language or "en").split("-")[0]
 
     def _build_model(self) -> dict:
-        self.store_view = resolve(self.store_data, lambda e: self.hass.states.get(e) is not None,
-                                  self._gone_warned, lambda note: _LOGGER.warning("Knob settings: %s", note))
+        self.store_view = resolve(self.store_data, self._entity_exists, self._gone_warned,
+                                  lambda note: _LOGGER.warning("Knob settings: %s", note))
         return build_model(self._snapshot(), self.settings, self._lang(), logged_cuts=self._logged_cuts)
+
+    def _entity_exists(self, entity_id: str) -> bool:
+        """Gone means: no state and not in the entity registry. At a Home Assistant start an
+        entity is registered before its integration sets its state; that is not gone yet (the model
+        uses the default until the state arrives, and the state change rebuilds it)."""
+        return self.hass.states.get(entity_id) is not None or er.async_get(self.hass).async_get(entity_id) is not None
 
     def start_view_options(self) -> list[str]:
         return start_view_options(self.model)
@@ -411,13 +397,29 @@ class KnobCoordinator:
         # The settings' own entities: a gone override or action that comes back changes the model.
         radar = self.store_data["radar"]["entity_id"]
         wanted = (model_entities(self.model) | {ROOMS_ENTITY} | room_sensors(self._rooms())
-                  | (store_entities(self.store_data) - {radar}))
+                  | (store_entities(self.store_data) - {radar}) | self._climate_entities())
         if wanted == self._watched_model:
             return
         if self._unsub_models:
             self._unsub_models()
         self._watched_model = wanted
         self._unsub_models = async_track_state_change_event(self.hass, sorted(wanted), self._on_model_state)
+
+    def _climate_entities(self) -> set[str]:
+        """The Climate & air screens' sensors and the climate-air limits they are judged by."""
+        rooms = self.model.get("climate_rooms", ())
+        if not rooms:
+            return set()
+        snapshot = self._snapshot()
+        out: set[str] = set()
+        for room in rooms:
+            out.update(climate_sensors(snapshot, room["id"]).values())
+            comfort = comfort_room(snapshot, room["id"])
+            out.update(COMFORT_LIMIT.format(room=comfort, bound=b)
+                       for b in ("temp_low", "temp_high", "humidity_low", "humidity_high"))
+            out.update(AIR_LIMIT.format(reading=key, bound=b) for key in climate_sensors(snapshot, room["id"])
+                       for b in ("fair", "poor") if key not in ("temp", "humidity"))
+        return out
 
     def _own_entities(self) -> set[str]:
         """The knob's ESPHome entities (not this integration's settings entities)."""
@@ -497,6 +499,8 @@ class KnobCoordinator:
         area, view, kind = data.get("area"), data.get("view"), data.get("kind")
         if isinstance(area, str) and area:
             self._focus = (area, view if isinstance(view, str) else "")
+            if view == "media" and area in self.model.get("media", {}):
+                self._media_last = area  # the Media mode falls back to it
         if kind == "focus":
             self._last_values = None  # a new focus: the knob waits for this view's values
             self._task(self._async_push_values(), "push values")
@@ -506,7 +510,7 @@ class KnobCoordinator:
             # last ones sent, so a player that refuses or clamps the change corrects the knob.
             self._last_values = None
         for domain, service, service_data in event_to_calls(data, self.model, self.settings,
-                                                            states=_States(self.hass)):
+                                                            states=_States(self.hass), media_last=self._media_last):
             self._task(self._async_call(domain, service, service_data), f"{domain}.{service}")
 
     async def _async_call(self, domain: str, service: str, data: dict) -> None:
@@ -539,7 +543,16 @@ class KnobCoordinator:
 
     def _start_focus(self) -> tuple[str, str]:
         view = self.settings.start_view
-        if view == HOME_ID:
+        if view in (HOME_ID, "mode:rooms"):
+            return (HOME_ID, HOME_VIEW)
+        # A mode's first screen (the knob opens the mode itself; this is the values it waits for).
+        if view == "mode:media" and self.model.get("media"):
+            return (MEDIA_ID, "media")
+        if view == "mode:climate" and self.model.get("climate_rooms"):
+            return (self.model["climate_rooms"][0]["id"], "climate")
+        if view == "mode:lights" and self.model.get("light_rooms"):
+            return (self.model["light_rooms"][0], "light")
+        if view in START_MODES:
             return (HOME_ID, HOME_VIEW)
         if view != START_LAST and "/" in view:
             area, _, sub = view.partition("/")
@@ -548,10 +561,15 @@ class KnobCoordinator:
 
     def _current_focus(self) -> tuple[str, str]:
         area, view = self._focus
-        # An area the model no longer has falls back to the overview.
-        if area == HOME_ID or any(e["id"] == area for e in self.model.get("carousel", ())):
-            return (area, view)
-        return (HOME_ID, HOME_VIEW)
+        model = self.model
+        # An area the model no longer has falls back to the overview. The modes reach areas outside
+        # the carousel: the Media mode's, the Climate & air lens and the Lights mode.
+        known = (area == HOME_ID or any(e["id"] == area for e in model.get("carousel", ()))
+                 or (area == MEDIA_ID and model.get("media"))
+                 or (view == "media" and area in model.get("media", {}))
+                 or (view == "light" and area in model.get("light", {}))
+                 or (view == "climate" and any(r["id"] == area for r in model.get("climate_rooms", ()))))
+        return (area, view) if known else (HOME_ID, HOME_VIEW)
 
     async def async_connect(self) -> None:
         """Everything the knob needs after a (re)connect: model, settings, values."""
@@ -579,7 +597,11 @@ class KnobCoordinator:
     async def _async_send_values(self) -> None:
         """The values of the current focus, unless the knob already has exactly these."""
         area, view = self._current_focus()
-        values = build_values(self._snapshot(), self.model, area, view)
+        snapshot = self._snapshot()
+        if area == MEDIA_ID:
+            # What the Media mode shows is now the last area used for media.
+            self._media_last = resolve_media_area(self.model, snapshot.states, self._media_last) or self._media_last
+        values = build_values(snapshot, self.model, area, view, media_last=self._media_last)
         if values == self._last_values:
             return
         if await self._async_send(ACTION_SET_VALUES, "values", values):
@@ -646,14 +668,13 @@ class KnobCoordinator:
         scenes in the default order, the entities a quick action can start, presence sensors."""
         snapshot = self._snapshot()
         lang = self._lang()
-        defaults = {room.get("area") or room.get("id"): room for room in snapshot.rooms}
         areas, scenes = [], {}
         for area_id in ordered_area_ids(snapshot):
-            override = area_settings(self.store_view, area_id)["media_player"]
             areas.append({"id": area_id, "name": area_name(snapshot, area_id, lang), "has": {
-                "media": bool(override or chosen_player(snapshot, area_id)),
+                "media": area_player(snapshot, area_id) is not None,
                 "light": chosen_light(snapshot, area_id) is not None,
-                "climate": _has_climate(snapshot, defaults.get(area_id), area_id)}})
+                # The same function as the model's climate_rooms.
+                "climate": bool(climate_sensors(snapshot, area_id))}})
             listed = area_scenes(snapshot, area_id)
             if listed:
                 scenes[area_id] = [{"id": sid, "label": snapshot.states[sid].attributes.get("friendly_name") or sid}
@@ -682,30 +703,18 @@ class KnobCoordinator:
 
     @callback
     def _on_radar(self, event: Event) -> None:
-        """Presence on: the screen on; off: the screen off. An unavailable or unknown sensor says
-        nothing, so the screen is never switched off for want of a reading."""
+        """Presence on: the screen on. A real on -> off: the screen off. An unavailable or unknown
+        sensor says nothing, and neither does one that comes back from there as off, so the screen
+        is never switched off for want of a reading."""
         new, old = event.data.get("new_state"), event.data.get("old_state")
-        if new is None or new.state not in (STATE_ON, STATE_OFF):
+        was = old.state if old is not None else None
+        if new is None or new.state == was:
+            return  # gone, or an attribute change
+        if not (new.state == STATE_ON or (new.state == STATE_OFF and was == STATE_ON)):
             return
-        if old is not None and old.state == new.state:
-            return  # an attribute change
         if self.connected and not self._waiting_for_actions:
             self._task(self._async_send(ACTION_SET_SCREEN, "mode", new.state), "set screen")
 
 
 # The device classes of a presence sensor the radar link can follow.
 RADAR_CLASSES = ("occupancy", "presence", "motion")
-# The sensor device classes that give an area something for the Climate & air view.
-CLIMATE_CLASSES = ("temperature", "humidity", "carbon_dioxide", "pm25", "pm10", "volatile_organic_compounds",
-                   "volatile_organic_compounds_parts", "nitrogen_dioxide", "aqi")
-
-
-def _has_climate(snapshot: Snapshot, room: Mapping[str, Any] | None, area_id: str) -> bool:
-    """A room with climate or air sensors in the home inputs, or a climate sensor in the area."""
-    if room and room_sensors((room,)):
-        return True
-    for entity_id in snapshot.entities_by_area.get(area_id, ()):
-        state = snapshot.states.get(entity_id)
-        if entity_id.startswith("sensor.") and state and state.attributes.get("device_class") in CLIMATE_CLASSES:
-            return True
-    return False

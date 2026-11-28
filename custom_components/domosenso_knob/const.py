@@ -13,6 +13,8 @@ MAX_ACTIONS = 12
 MAX_SCENES = 24
 MAX_SOURCES = 8
 MAX_LABEL = 48
+MAX_CLIMATE_ROOMS = 16
+MAX_LIGHT_ROOMS = 16
 # The model the knob takes, in bytes of its JSON text as sent: above MAX_MODEL_BYTES the firmware
 # refuses it, so the integration cuts scenes, then sources, until it fits; above MODEL_WARN_BYTES it
 # warns.
@@ -28,6 +30,28 @@ ACTION_SET_SCREEN = "knob_set_screen"    # variable: mode ("on" | "dim" | "off")
 
 # The carousel entry that shows the whole apartment.
 HOME_ID = "_home"
+# The pseudo-area of the Media mode: the area whose player plays, else the last used, else the first.
+MEDIA_ID = "_media"
+
+# The menu's modes, in the menu's order; the model lists those with something in them.
+MODES = ("rooms", "climate", "media", "lights")
+# A room's views, in the order the knob shows them.
+VIEWS = ("media", "light", "climate")
+# A Climate & air screen's readings: the values key -> the home inputs' (section, key).
+CLIMATE_READINGS = {"temp": ("climate", "temperature"), "humidity": ("climate", "humidity"),
+                    "score": ("air", "score"), "co2": ("air", "co2"), "pm2_5": ("air", "pm2_5"),
+                    "voc": ("air", "voc"), "nox": ("air", "nox")}
+# The same readings found by an area's sensors' device class (no device class gives a score or NOx).
+CLIMATE_DEVICE_CLASSES = {"temperature": "temp", "humidity": "humidity", "carbon_dioxide": "co2",
+                          "pm25": "pm2_5", "volatile_organic_compounds": "voc",
+                          "volatile_organic_compounds_parts": "voc"}
+# climate-air's threshold helpers (catalog components/climate-air, the ones the Ramka and Pocket read):
+# the air limits per reading, `rising` (CO2, PM2.5, VOC, NOx: higher is worse) or `falling` (the
+# score: lower is worse), and the comfort range per room (and `outside`).
+AIR_LIMIT = "input_number.climate_air_{reading}_{bound}"  # bound: fair | poor
+COMFORT_LIMIT = "input_number.climate_air_{room}_{bound}"  # bound: temp_low, temp_high, humidity_low, ...
+AIR_FALLING = frozenset({"score"})
+OUTSIDE_ROOM = "outside"
 
 # The knob's on-screen strings, sent in the model.
 STRINGS: dict[str, dict[str, str]] = {
@@ -36,18 +60,30 @@ STRINGS: dict[str, dict[str, str]] = {
         "inputs": "Input", "playing": "Playing", "paused": "Paused", "idle": "Idle",
         "off": "Off", "on": "On", "unavailable": "Unavailable", "offline": "Offline",
         "confirm": "Confirm", "standby": "Standby", "buffering": "Buffering",
+        "menu_rooms": "Rooms", "menu_climate": "Climate & air", "menu_media": "Media", "menu_lights": "Lights",
+        "wheel_hint": "turn to choose · tap to select", "level_good": "Good", "level_fair": "Fair",
+        "level_poor": "Poor", "state_playing": "Playing", "state_paused": "Paused", "state_idle": "Idle",
+        "state_off": "Off",
     },
     "de": {
         "apartment": "Wohnung", "media": "Medien", "light": "Licht", "scenes": "Szenen",
         "inputs": "Eingang", "playing": "Wiedergabe", "paused": "Pausiert", "idle": "Bereit",
         "off": "Aus", "on": "An", "unavailable": "Nicht verfügbar", "offline": "Offline",
         "confirm": "Bestätigen", "standby": "Standby", "buffering": "Puffern",
+        "menu_rooms": "Räume", "menu_climate": "Klima & Luft", "menu_media": "Medien", "menu_lights": "Licht",
+        "wheel_hint": "drehen zum Wählen · tippen zum Übernehmen", "level_good": "Gut", "level_fair": "Mäßig",
+        "level_poor": "Schlecht", "state_playing": "Wiedergabe", "state_paused": "Pausiert", "state_idle": "Bereit",
+        "state_off": "Aus",
     },
     "pl": {
         "apartment": "Mieszkanie", "media": "Multimedia", "light": "Światło", "scenes": "Sceny",
         "inputs": "Wejście", "playing": "Odtwarzanie", "paused": "Wstrzymano", "idle": "Gotowy",
         "off": "Wył.", "on": "Wł.", "unavailable": "Niedostępny", "offline": "Offline",
         "confirm": "Potwierdź", "standby": "Czuwanie", "buffering": "Buforowanie",
+        "menu_rooms": "Pokoje", "menu_climate": "Klimat i powietrze", "menu_media": "Multimedia",
+        "menu_lights": "Światła", "wheel_hint": "obróć, aby wybrać · dotknij, aby zatwierdzić",
+        "level_good": "Dobre", "level_fair": "Średnie", "level_poor": "Złe", "state_playing": "Odtwarzanie",
+        "state_paused": "Wstrzymano", "state_idle": "Gotowy", "state_off": "Wył.",
     },
 }
 
@@ -69,6 +105,8 @@ PROJECT_MODEL = "knob"
 
 # The start view options besides `<area>/<view>`, and the view sent with the overview.
 START_LAST = "last"
+# A start view that opens one of the menu's modes.
+START_MODES = tuple(f"mode:{m}" for m in MODES)
 HOME_VIEW = "overview"
 
 # The frontend system data key of Pocket's home store (catalog, components/pocket).

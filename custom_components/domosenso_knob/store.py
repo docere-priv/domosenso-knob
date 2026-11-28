@@ -20,10 +20,9 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
-from .const import DOMAIN
+from .const import DOMAIN, VIEWS
 
 STORAGE_VERSION = 1
-VIEWS = ("media", "light", "climate")
 # What a quick action may start (dispatch.py _ACTION_SERVICES).
 ACTION_DOMAINS = ("automation", "button", "input_button", "scene", "script")
 
@@ -56,6 +55,12 @@ def _action(raw: Any, where: str) -> dict:
     if not isinstance(confirm, bool):
         raise ValueError(f"{where}: confirm must be true or false")
     return {"entity_id": entity_id, "label": label or entity_id, "icon": icon or None, "confirm": confirm}
+
+
+def check_action(raw: Any, where: str = "quick action") -> dict:
+    """One quick action checked and filled in ({entity_id, label, icon, confirm}); ValueError if
+    it is not one."""
+    return _action(raw, where)
 
 
 def _actions(raw: Any, where: str) -> list[dict]:

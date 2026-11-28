@@ -15,8 +15,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .const import (
-    HOME_ID, MAX_ACTIONS, MAX_CAROUSEL, MAX_LABEL, MAX_MODEL_BYTES, MAX_SCENES, MAX_SOURCES,
-    MODEL_WARN_BYTES, PROTOCOL_VERSION, STRINGS)
+    CLIMATE_DEVICE_CLASSES, CLIMATE_READINGS, HOME_ID, MAX_ACTIONS, MAX_CAROUSEL, MAX_CLIMATE_ROOMS, MAX_LABEL,
+    MAX_LIGHT_ROOMS, MAX_MODEL_BYTES, MAX_SCENES, MAX_SOURCES, MODEL_WARN_BYTES, PROTOCOL_VERSION, STRINGS, VIEWS)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -50,6 +50,8 @@ class Snapshot:
         media). `lights`, `scenes` and `media` are an entity id, a list of them, or a list of
         `{entity, name?}`. A room's `area` places it on a Home Assistant area (else its id does).
     store: Pocket's home store (home-store.js) or None.
+    settings: the knob's per-room settings (store.py's data, gone entities already back to their
+        defaults: store.resolve) or None for all defaults.
     """
 
     areas: tuple[Area, ...] = ()
@@ -57,6 +59,7 @@ class Snapshot:
     states: Mapping[str, EntityState] = field(default_factory=dict)
     rooms: tuple[Mapping[str, Any], ...] = ()
     store: Mapping[str, Any] | None = None
+    settings: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -87,6 +90,7 @@ def snapshot_from_dict(raw: Mapping[str, Any]) -> Snapshot:
         states={k: EntityState(v["state"], v.get("attributes", {})) for k, v in raw.get("states", {}).items()},
         rooms=tuple(raw.get("rooms", [])),
         store=raw.get("store"),
+        settings=raw.get("settings"),
     )
 
 
@@ -216,6 +220,100 @@ def sources_of(state: EntityState) -> list[str]:
     return sources if len(sources) > 1 else []
 
 
+# --- the knob's per-room settings ---------------------------------------------------------------
+
+# store.py AREA_DEFAULTS, repeated here so the core stays free of Home Assistant.
+_AREA_DEFAULTS: Mapping[str, Any] = {"visible": True, "position": 0, "views": list(VIEWS), "media_player": None,
+                                     "scenes": None, "actions": []}
+
+
+def knob_area(snapshot: Snapshot, area_id: str) -> Mapping[str, Any]:
+    """The area's knob settings, its defaults where it has none."""
+    given = ((snapshot.settings or {}).get("areas") or {}).get(area_id) or {}
+    return {**_AREA_DEFAULTS, **given}
+
+
+def is_hidden(snapshot: Snapshot, area_id: str) -> bool:
+    """Left out everywhere: Pocket's "Not assigned", or the knob's settings (not visible, or no
+    views at all)."""
+    area = knob_area(snapshot, area_id)
+    return _pocket_hides(snapshot, area_id) or not area["visible"] or not area["views"]
+
+
+def is_outside(snapshot: Snapshot, area_id: str) -> bool:
+    """Pocket's area type "outside" (home-store.js TYPES)."""
+    area = ((snapshot.store or {}).get("areas") or {}).get(area_id) or {}
+    return area.get("type") == "outside"
+
+
+def visible_area_ids(snapshot: Snapshot) -> list[str]:
+    """The areas the knob shows, by their `position` setting, then in ordered_area_ids's order."""
+    order = [a for a in ordered_area_ids(snapshot) if not is_hidden(snapshot, a)]
+    index = {a: i for i, a in enumerate(order)}
+    return sorted(order, key=lambda a: (knob_area(snapshot, a)["position"], index[a]))
+
+
+def area_player(snapshot: Snapshot, area_id: str) -> str | None:
+    """The area's player: the settings' override while Home Assistant has it, else chosen_player."""
+    override = knob_area(snapshot, area_id)["media_player"]
+    if isinstance(override, str) and override in snapshot.states:
+        return override
+    return chosen_player(snapshot, area_id)
+
+
+def area_scene_ids(snapshot: Snapshot, area_id: str) -> list[str]:
+    """The area's scenes on the knob: the favourites in their order (those Home Assistant has),
+    else all of them (area_scenes)."""
+    favourites = knob_area(snapshot, area_id)["scenes"]
+    if isinstance(favourites, list):
+        return [s for s in favourites if s in snapshot.states]
+    return area_scenes(snapshot, area_id)
+
+
+def climate_sensors(snapshot: Snapshot, area_id: str) -> dict[str, str]:
+    """The area's Climate & air readings, values key -> sensor: the home inputs' room's `climate` and
+    `air` sensors, then the area's own sensors by device class for the keys still missing. Only
+    sensors Home Assistant has. One definition for model.climate_rooms, the climate view's values and
+    the settings card's `has.climate`."""
+    room = _defaults_by_area(snapshot).get(area_id, {})
+    found: dict[str, str] = {}
+    for key, (section, name) in CLIMATE_READINGS.items():
+        entity = (room.get(section) or {}).get(name) if isinstance(room.get(section), Mapping) else None
+        if isinstance(entity, str) and entity in snapshot.states:
+            found[key] = entity
+    for entity in snapshot.entities_by_area.get(area_id, ()):
+        state = snapshot.states.get(entity)
+        key = CLIMATE_DEVICE_CLASSES.get(state.attributes.get("device_class")) if state else None
+        if entity.startswith("sensor.") and key and key not in found:
+            found[key] = entity
+    return {key: found[key] for key in CLIMATE_READINGS if key in found}
+
+
+def comfort_room(snapshot: Snapshot, area_id: str) -> str:
+    """The room id climate-air names the area's comfort helpers by: `outside` for an outside area,
+    else the home inputs' room on the area, else the area id."""
+    if is_outside(snapshot, area_id):
+        return "outside"
+    room = _defaults_by_area(snapshot).get(area_id)
+    return room["id"] if room and room.get("id") else area_id
+
+
+def resolve_media_area(model: Mapping[str, Any], states: Mapping[str, EntityState], last: str | None) -> str | None:
+    """The area the Media mode (`_media`) stands for: the first whose player plays, else the last
+    one the knob used for media, else the first with media; None without any. In carousel order,
+    then the model's other media areas."""
+    media = model.get("media", {})
+    order = [e["id"] for e in model.get("carousel", ()) if e["id"] in media]
+    order += [a for a in media if a not in order]
+    for area in order:
+        state = states.get(media[area]["entity"])
+        if state is not None and state.state == "playing":
+            return area
+    if last in media:
+        return last
+    return order[0] if order else None
+
+
 def area_scenes(snapshot: Snapshot, area_id: str) -> list[str]:
     """The area's scenes in the default order (the inputs' list, else Home Assistant's)."""
     return _scenes(snapshot, area_id)
@@ -290,31 +388,48 @@ def build_model(snapshot: Snapshot, settings: KnobSettings, lang: str, *,
     entries: list[dict] = []
     media: dict[str, dict] = {}
     light: dict[str, dict] = {}
-    for area_id in ordered_area_ids(snapshot):
-        if _pocket_hides(snapshot, area_id):
-            continue
-        views = []
-        player = chosen_player(snapshot, area_id)
+    climate_rooms: list[dict] = []
+    light_rooms: list[str] = []
+    for area_id in visible_area_ids(snapshot):
+        allowed = knob_area(snapshot, area_id)["views"]
+        label = cuts.label(_area_name(snapshot, area_id, lang))
+        has: dict[str, bool] = {}
+        player = area_player(snapshot, area_id)
         lamp = chosen_light(snapshot, area_id)
         if player:
-            views.append("media")
+            has["media"] = True
             # Source names travel whole: select_source needs the exact name. The knob cuts them
             # for display only (knob_ui.cpp render_picker_).
             sources = sources_of(snapshot.states[player])
             media[area_id] = {"entity": player, "sources": cuts.items(f"sources of {player}", sources, MAX_SOURCES)}
         if lamp:
-            views.append("light")
+            has["light"] = True
             scenes = [{"id": sid, "label": cuts.label(snapshot.states[sid].attributes.get("friendly_name") or sid)}
-                      for sid in _scenes(snapshot, area_id)]
+                      for sid in area_scene_ids(snapshot, area_id)]
             light[area_id] = {"entity": lamp, "scenes": cuts.items(f"scenes of {lamp}", scenes, MAX_SCENES)}
+            light_rooms.append(area_id)
+        if climate_sensors(snapshot, area_id):
+            has["climate"] = True
+            climate_rooms.append({"id": area_id, "label": label, "outside": is_outside(snapshot, area_id)})
+        # The room's views: what it has and its settings allow. The modes reach its player and light
+        # even when its own views leave them out.
+        views = [v for v in VIEWS if has.get(v) and v in allowed]
         if views:
-            entries.append({"id": area_id, "label": cuts.label(_area_name(snapshot, area_id, lang)), "views": views})
+            entries.append({"id": area_id, "label": label, "views": views})
 
     # The overview takes one slot of the carousel.
     entries = cuts.items("carousel", entries, MAX_CAROUSEL - 1)
+    # Outside last (a stable sort keeps the order within).
+    climate_rooms = cuts.items("climate rooms", sorted(climate_rooms, key=lambda r: r["outside"]), MAX_CLIMATE_ROOMS)
+    light_rooms = cuts.items("light rooms", light_rooms, MAX_LIGHT_ROOMS)
+    # What no list keeps does not travel.
     kept = {e["id"] for e in entries}
-    media = {k: v for k, v in media.items() if k in kept}
-    light = {k: v for k, v in light.items() if k in kept}
+    # The Media mode reaches players of rooms whose views leave media out: as many as the carousel.
+    media_order = [a for a in media if a in kept] + [a for a in media if a not in kept]
+    media = {a: media[a] for a in cuts.items("media rooms", media_order, MAX_CAROUSEL - 1)}
+    light = {k: v for k, v in light.items() if k in kept or k in light_rooms}
+    modes = [mode for mode, present in (("rooms", entries), ("climate", climate_rooms), ("media", media),
+                                        ("lights", light_rooms)) if present]
 
     actions: dict[str, list[dict]] = {HOME_ID: [], **{e["id"]: [] for e in entries}}
     for action in settings.actions:
@@ -334,6 +449,9 @@ def build_model(snapshot: Snapshot, settings: KnobSettings, lang: str, *,
         "media": media,
         "light": light,
         "actions": actions,
+        "modes": modes,
+        "climate_rooms": climate_rooms,
+        "light_rooms": light_rooms,
     }
     fit_model(model, cuts)
     cuts.log(logged_cuts)

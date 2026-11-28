@@ -99,6 +99,16 @@ knob cuts it for display), a model of at most 32768 bytes as sent. Above 24576 b
 integration warns; above 32768 it cuts scenes per area, then sources, until the model fits, and
 logs the cut once.
 
+### The menu's modes
+
+The model also lists `modes` (`rooms`, `climate`, `media`, `lights`, minus those with nothing in
+them), `climate_rooms` (the areas with a temperature, humidity or air sensor, outside last) and
+`light_rooms`. The pseudo-area `_media` is the area whose player plays, else the last one the knob
+used for media, else the first. The `climate` view's level is the worst of the room's readings
+against climate-air's helpers (`input_number.climate_air_<reading>_fair|poor` and
+`input_number.climate_air_<room>_temp_low|high`, `humidity_low|high`), as Pocket judges them; without
+helpers it is null. A hidden area (not visible, or no views) is left out everywhere.
+
 ## Development
 
 ```

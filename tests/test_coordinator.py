@@ -160,7 +160,8 @@ async def test_start_view_options_follow_model(setup):
     await go_online(setup)
     state = hass.states.get("select.knob_one_start_view")
     assert state.attributes["options"] == [
-        "last", "_home", f"{setup.lounge.id}/media", f"{setup.lounge.id}/light"]
+        "last", "_home", "mode:rooms", "mode:climate", "mode:media", "mode:lights",
+        f"{setup.lounge.id}/media", f"{setup.lounge.id}/light"]
     await hass.services.async_call("select", "select_option", {"entity_id": "select.knob_one_start_view",
                                                                "option": f"{setup.lounge.id}/light"},
                                    blocking=True)

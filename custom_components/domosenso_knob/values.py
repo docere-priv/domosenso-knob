@@ -7,8 +7,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from .const import HOME_ID
-from .model import GONE, EntityState, Snapshot
+from .const import AIR_FALLING, AIR_LIMIT, COMFORT_LIMIT, HOME_ID, MEDIA_ID
+from .model import (
+    GONE, EntityState, Snapshot, area_name, climate_sensors, comfort_room, resolve_media_area)
 
 
 def _percent(value: float) -> int:
@@ -88,8 +89,69 @@ def _overview_player(snapshot: Snapshot, model: dict) -> tuple[str, str] | None:
     return (pick[1].attributes.get("friendly_name") or pick[0], pick[1].state)
 
 
-def build_values(snapshot: Snapshot, model: dict, area: str, view: str) -> dict:
-    """The values of one view: only the keys it needs, plus `overview` for the home entry."""
+# --- Climate & air: the levels of Pocket's lib/level.js, from climate-air's helpers ---------------
+
+_RANK = {"good": 0, "fair": 1, "poor": 2}
+
+
+def _limit(snapshot: Snapshot, entity: str) -> float | None:
+    value = _number(snapshot.states.get(entity))
+    return float(value) if value is not None else None
+
+
+def _air_level(value: float, reading: str, fair: float | None, poor: float | None) -> str | None:
+    """Pocket's level() `rising` (higher is worse: from fair fair, from poor poor) or `falling`
+    (the score: below fair fair, below poor poor); None without both limits."""
+    if fair is None or poor is None:
+        return None
+    if reading in AIR_FALLING:
+        return "poor" if value < poor else "fair" if value < fair else "good"
+    return "poor" if value >= poor else "fair" if value >= fair else "good"
+
+
+def _range_level(value: float, low: float | None, high: float | None) -> str | None:
+    """Pocket's level() `range`: within the comfort range (edges included) good, outside poor."""
+    if low is None or high is None:
+        return None
+    return "good" if low <= value <= high else "poor"
+
+
+def _climate(snapshot: Snapshot, area: str) -> dict:
+    """The readings the area has (a gone one is null) and the worst level among them: null when no
+    reading has both a number and its limits."""
+    out: dict[str, Any] = {}
+    worst: str | None = None
+    room = comfort_room(snapshot, area)
+    for key, entity in climate_sensors(snapshot, area).items():
+        value = _number(snapshot.states.get(entity))
+        out[key] = value
+        if value is None:
+            continue
+        if key in ("temp", "humidity"):
+            name = "temp" if key == "temp" else "humidity"
+            found = _range_level(value, _limit(snapshot, COMFORT_LIMIT.format(room=room, bound=f"{name}_low")),
+                                 _limit(snapshot, COMFORT_LIMIT.format(room=room, bound=f"{name}_high")))
+        else:
+            found = _air_level(value, key, _limit(snapshot, AIR_LIMIT.format(reading=key, bound="fair")),
+                               _limit(snapshot, AIR_LIMIT.format(reading=key, bound="poor")))
+        if found and (worst is None or _RANK[found] > _RANK[worst]):
+            worst = found
+    out["level"] = worst
+    return out
+
+
+def _area_label(snapshot: Snapshot, model: dict, area: str) -> str:
+    for entry in model.get("carousel", ()):
+        if entry["id"] == area:
+            return entry["label"]
+    return area_name(snapshot, area, model.get("lang", "en"))
+
+
+def build_values(snapshot: Snapshot, model: dict, area: str, view: str, *, media_last: str | None = None) -> dict:
+    """The values of one view: only the keys it needs, plus `overview` for the home entry.
+
+    `media_last`: the last area the knob used for media, for the pseudo-area `_media`
+    (model.resolve_media_area); its values add `media.area_label`."""
     out: dict[str, Any] = {"area": area, "view": view}
     if area == HOME_ID:
         player = _overview_player(snapshot, model)
@@ -103,8 +165,15 @@ def build_values(snapshot: Snapshot, model: dict, area: str, view: str) -> dict:
             "player": player[0] if player else None,
             "player_state": player[1] if player else None,
         }
+    elif view == "media" and area == MEDIA_ID:
+        resolved = resolve_media_area(model, snapshot.states, media_last)
+        out["media"] = _media(snapshot, model["media"][resolved]["entity"] if resolved else None)
+        if resolved:
+            out["media"]["area_label"] = _area_label(snapshot, model, resolved)
     elif view == "media":
         out["media"] = _media(snapshot, model["media"].get(area, {}).get("entity"))
+    elif view == "climate":
+        out["climate"] = _climate(snapshot, area)
     elif view == "light":
         out["light"] = _light(snapshot, model, area)
     return out

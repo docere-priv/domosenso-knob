@@ -15,7 +15,8 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-from .model import GONE, EntityState, KnobSettings
+from .const import MEDIA_ID
+from .model import GONE, EntityState, KnobSettings, resolve_media_area
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -113,13 +114,20 @@ def _action(event: Mapping[str, Any], model: Mapping[str, Any], states) -> list[
 
 
 def event_to_calls(event: Mapping[str, Any], model: Mapping[str, Any], settings: KnobSettings, *,
-                   states: Mapping[str, EntityState] | None = None) -> list[Call]:
+                   states: Mapping[str, EntityState] | None = None, media_last: str | None = None) -> list[Call]:
     """The (domain, service, data) calls a knob event means; [] for local navigation.
 
     `states` (entity id -> state), when given, keeps calls away from a player or light that is
     unavailable (and volume turns away from a player that is off). `settings` is part of the
-    interface for later views; the prototype's mapping does not depend on it.
+    interface for later views; the prototype's mapping does not depend on it. `media_last`: the
+    last area the knob used for media, for the pseudo-area `_media`.
     """
+    if event.get("area") == MEDIA_ID:
+        # The Media mode: the same area its values show (values.build_values).
+        resolved = resolve_media_area(model, states or {}, media_last)
+        if resolved is None:
+            return []
+        event = {**event, "area": resolved}
     kind, view = event.get("kind"), event.get("view")
     if kind == "action":
         return _action(event, model, states)

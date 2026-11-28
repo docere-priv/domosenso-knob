@@ -145,6 +145,31 @@ def _climate(snapshot: Snapshot, area: str) -> dict:
     return out
 
 
+def _summary(snapshot: Snapshot, model: dict, area: str) -> dict:
+    """A room tile's discreet summary: only what the room has. Temperature, humidity and the room's
+    level from its Climate & air readings (when the lens shows it), its player's state (the title
+    while playing or paused) and its light."""
+    out: dict[str, Any] = {}
+    if any(r["id"] == area for r in model.get("climate_rooms", ())):
+        climate = _climate(snapshot, area)
+        if isinstance(climate.get("temp"), (int, float)):
+            temp = round(float(climate["temp"]), 1)
+            out["temp"] = int(temp) if temp.is_integer() else temp  # as _number sends it
+        if isinstance(climate.get("humidity"), (int, float)):
+            out["humidity"] = round(climate["humidity"])
+        if climate["level"]:
+            out["level"] = climate["level"]
+    if area in model.get("media", {}):
+        full = _media(snapshot, model["media"][area]["entity"])
+        out["media"] = {"state": full["state"]}
+        if full["state"] in ("playing", "paused") and full.get("title"):
+            out["media"]["title"] = full["title"]
+    if area in model.get("light", {}):
+        lamp = _light(snapshot, model, area)
+        out["light"] = {"on": lamp["on"], **({"brightness": lamp["brightness"]} if lamp["on"] else {})}
+    return out
+
+
 def _area_label(snapshot: Snapshot, model: dict, area: str) -> str:
     for entry in model.get("carousel", ()):
         if entry["id"] == area:
@@ -181,6 +206,8 @@ def build_values(snapshot: Snapshot, model: dict, area: str, view: str, *, media
         out["media"] = _media(snapshot, model["media"].get(area, {}).get("entity"))
     elif view == "climate":
         out["climate"] = _climate(snapshot, area)
+    elif view == "carousel":
+        out["summary"] = _summary(snapshot, model, area)
     elif view == "light":
         out["light"] = _light(snapshot, model, area)
     return out

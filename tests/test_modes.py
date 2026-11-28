@@ -421,3 +421,55 @@ def test_strings_have_climate_screen_keys():
     for lang, (humidity, air, outside) in expected.items():
         strings = build_model(home(), SETTINGS, lang)["strings"]
         assert (strings["humidity"], strings["air"], strings["outside"]) == (humidity, air, outside)
+
+
+def summary(snap, area, view="carousel"):
+    return build_values(snap, build_model(snap, SETTINGS, "en"), area, view).get("summary")
+
+
+def test_carousel_summary_full_room():
+    limits = thresholds(climate_air_den_temp_low=20, climate_air_den_temp_high=24)
+    snap = home(states={**limits,
+                        "sensor.den_temperature": st("22.46", device_class="temperature"),
+                        "sensor.den_humidity": st("48.6", device_class="humidity"),
+                        "media_player.den_speaker": st("playing", media_title="Song A"),
+                        "light.den": st("on", brightness=128)})
+    assert summary(snap, "den") == {"temp": 22.5, "humidity": 49, "level": "good",
+                                    "media": {"state": "playing", "title": "Song A"},
+                                    "light": {"on": True, "brightness": 50}}
+    # An idle player: its state, no title.
+    idle = home(states={"media_player.den_speaker": st("idle", media_title="stale")})
+    assert summary(idle, "den")["media"] == {"state": "idle"}
+    # No thresholds: no level.
+    assert "level" not in summary(home(), "den")
+
+
+def test_carousel_summary_light_only_room():
+    snap = home(states={"light.study": st("off")},
+                entities_by_area={"den": [], "study": ["light.study"], "porch": []})
+    assert summary(snap, "study") == {"light": {"on": False}}
+
+
+def test_carousel_summary_climate_only_room():
+    assert summary(home(), "porch") == {"temp": 7}
+
+
+def test_no_summary_for_other_views():
+    for view in ("media", "light", "climate"):
+        assert summary(home(), "den", view) is None
+    assert summary(home(), "_home", "overview") is None
+
+
+async def test_summary_change_pushes_values(hass):
+    from custom_components.domosenso_knob.const import EVENT_INPUT
+    ctx = await make_setup(hass)
+    await go_online(ctx)
+    hass.bus.async_fire(EVENT_INPUT, {"device_id": ctx.device.id, "area": ctx.lounge.id, "view": "carousel",
+                                      "kind": "focus", "target": "", "value": "0"})
+    await hass.async_block_till_done()
+    assert ctx.knob.last("set_values")["summary"]["light"] == {"on": True, "brightness": 50}
+    ctx.knob.clear()
+    hass.states.async_set("light.lounge", "off", {"friendly_name": "Lounge"})
+    await hass.async_block_till_done()
+    await later(hass, 0.3)
+    assert ctx.knob.last("set_values")["summary"]["light"] == {"on": False}

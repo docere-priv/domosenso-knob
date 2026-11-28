@@ -485,3 +485,55 @@ async def test_off_after_change_resends_settings_and_persists(setup):
     await go_online(setup)
     assert setup.knob.last("set_settings")["off_after_s"] == 120
     assert hass.states.get("number.knob_one_off_after").state == "120"
+
+
+async def test_wifi_off_after_default_change_and_reload(setup):
+    hass = setup.hass
+    state = hass.states.get("number.knob_one_wi_fi_off_after")
+    assert state.state == "60" and state.attributes["unit_of_measurement"] == "min"
+    assert (state.attributes["min"], state.attributes["max"], state.attributes["step"]) == (0, 1440, 5)
+    await go_online(setup)
+    assert setup.knob.last("set_settings")["wifi_off_after_min"] == 60
+    setup.knob.clear()
+    await hass.services.async_call("number", "set_value", {"entity_id": "number.knob_one_wi_fi_off_after",
+                                                           "value": 0}, blocking=True)  # 0: never
+    assert setup.knob.kinds() == ["set_settings"]
+    assert setup.knob.last("set_settings")["wifi_off_after_min"] == 0
+    await hass.services.async_call("number", "set_value", {"entity_id": "number.knob_one_wi_fi_off_after",
+                                                           "value": 90}, blocking=True)
+    assert setup.entry.options["wifi_off_after_min"] == 90
+    assert await hass.config_entries.async_reload(setup.entry.entry_id)
+    await hass.async_block_till_done()
+    await go_offline(setup)
+    await go_online(setup)
+    assert setup.knob.last("set_settings")["wifi_off_after_min"] == 90
+
+
+async def test_wifi_off_is_quiet_and_wake_resends_everything(setup, caplog):
+    """A knob whose Wi-Fi is off is unavailable in Home Assistant: no warning, one info line per
+    disconnect, nothing pushed; on wake the connect sequence sends model, settings and values."""
+    import logging
+    hass = setup.hass
+    await go_online(setup)
+    await later(hass, 1)
+    caplog.clear()
+    caplog.set_level(logging.INFO)
+    await go_offline(setup)
+    setup.knob.clear()
+    # Life goes on while it sleeps: states, settings, the radar.
+    hass.states.async_set(SPEAKER, "playing", {"volume_level": 0.6, "media_title": "Song B"})
+    await hass.services.async_call("number", "set_value", {"entity_id": "number.knob_one_dim_after",
+                                                           "value": 30}, blocking=True)
+    coordinator = setup.entry.runtime_data
+    hass.states.async_set("binary_sensor.lounge_presence", "on")
+    await coordinator.async_update_store({"radar": {"enabled": True, "entity_id": "binary_sensor.lounge_presence"}})
+    hass.states.async_set("binary_sensor.lounge_presence", "off")
+    await hass.async_block_till_done()
+    await later(hass, 1)
+    assert setup.knob.calls == []
+    ours = [r for r in caplog.records if r.name.startswith("custom_components.domosenso_knob")]
+    assert not [r for r in ours if r.levelno >= logging.WARNING]
+    assert len([r for r in ours if r.levelno == logging.INFO and "disconnected" in r.getMessage()]) == 1
+    await go_online(setup)
+    assert setup.knob.kinds() == ["set_model", "set_settings", "set_values"]
+    assert setup.knob.last("set_settings")["dim_after_s"] == 30

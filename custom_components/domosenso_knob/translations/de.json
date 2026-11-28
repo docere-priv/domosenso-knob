@@ -23,6 +23,9 @@
       "off_after": {
         "name": "Ausschalten nach"
       },
+      "wifi_off_after": {
+        "name": "WLAN aus nach"
+      },
       "dim_level": {
         "name": "Dimmstufe"
       },

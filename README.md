@@ -60,6 +60,7 @@ after the device, so a knob in an area may get the area's name in front):
 |---|---|---|---|
 | `number.<knob>_dim_after` | seconds without a touch or turn before the screen dims | 5-600 s | 20 |
 | `number.<knob>_off_after` | seconds without a touch or turn before the screen goes off, to save the battery; `0` never; at or below dim after the knob goes straight to off | 0-3600 s, step 5 | 60 |
+| `number.<knob>_wi_fi_off_after` (translation key `wifi_off_after`) | minutes without a touch or turn before the knob switches its Wi-Fi off, to save the battery; `0` never | 0-1440 min, step 5 | 60 |
 | `number.<knob>_dim_level` | backlight level when dimmed, mapped onto the visible range | 1-50 % | 10 |
 | `number.<knob>_active_brightness` | backlight level when in use (translation key `active_level`) | 10-100 % | 40 |
 | `number.<knob>_volume_step` | volume change per detent | 1-20 % | 1 |
@@ -69,6 +70,12 @@ after the device, so a knob in an area may get the area's name in front):
 The screen has three states: active, dimmed after `dim_after`, off after `off_after` (the knob sends
 `off_after_s` in `knob_set_settings`, an additive key of protocol v1). The radar link switches the
 screen on and off on its own, independent of these timers.
+
+After `wifi_off_after` the knob switches its Wi-Fi off (`wifi_off_after_min` in
+`knob_set_settings`). While it is off the knob's entities are unavailable in Home Assistant; that is
+normal, not an error, and the integration logs one info line per disconnect. On wake the knob
+reconnects within a few seconds and the integration's connect sequence sends the model, the
+settings and the values again. The radar link cannot wake a knob whose Wi-Fi is off.
 
 ### Per-room settings, quick actions and the radar link
 

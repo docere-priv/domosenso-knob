@@ -23,6 +23,9 @@
       "off_after": {
         "name": "Off after"
       },
+      "wifi_off_after": {
+        "name": "Wi-Fi off after"
+      },
       "dim_level": {
         "name": "Dim level"
       },

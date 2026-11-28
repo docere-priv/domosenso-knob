@@ -23,6 +23,9 @@
       "off_after": {
         "name": "Wyłącz po"
       },
+      "wifi_off_after": {
+        "name": "Wyłącz Wi-Fi po"
+      },
       "dim_level": {
         "name": "Poziom przyciemnienia"
       },

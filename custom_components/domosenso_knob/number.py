@@ -1,5 +1,7 @@
-"""Number settings: dim after (s), off after (s, 0: never; at or below dim after the knob goes straight
-to off), dim level (%), active brightness (%) and the volume and brightness steps per detent (%). The steps' ranges are the firmware's clamps (knob_ui.cpp set_settings)."""
+"""Number settings: dim after (s), off after (s, 0: never; at or below dim after the knob goes
+straight to off), Wi-Fi off after (min, 0: never), dim level (%), active brightness (%) and the volume
+and brightness steps per detent (%). The steps' ranges are the firmware's clamps (knob_ui.cpp
+set_settings)."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -11,7 +13,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
-    OPT_ACTIVE_LEVEL, OPT_BRIGHTNESS_STEP, OPT_DIM_AFTER, OPT_DIM_LEVEL, OPT_OFF_AFTER, OPT_VOLUME_STEP)
+    OPT_ACTIVE_LEVEL, OPT_BRIGHTNESS_STEP, OPT_DIM_AFTER, OPT_DIM_LEVEL, OPT_OFF_AFTER, OPT_VOLUME_STEP,
+    OPT_WIFI_OFF_AFTER)
 from .entity import KnobSettingEntity
 
 
@@ -30,6 +33,8 @@ class _Spec:
 SPECS = (
     _Spec("dim_after", OPT_DIM_AFTER, "dim_after_s", 5, 600, UnitOfTime.SECONDS, NumberMode.BOX),
     _Spec("off_after", OPT_OFF_AFTER, "off_after_s", 0, 3600, UnitOfTime.SECONDS, NumberMode.BOX, 5),
+    _Spec("wifi_off_after", OPT_WIFI_OFF_AFTER, "wifi_off_after_min", 0, 1440, UnitOfTime.MINUTES,
+          NumberMode.BOX, 5),
     _Spec("dim_level", OPT_DIM_LEVEL, "dim_level", 1, 50, PERCENTAGE, NumberMode.SLIDER),
     _Spec("active_level", OPT_ACTIVE_LEVEL, "active_level", 10, 100, PERCENTAGE, NumberMode.SLIDER),
     _Spec("volume_step", OPT_VOLUME_STEP, "volume_step", 1, 20, PERCENTAGE, NumberMode.SLIDER),

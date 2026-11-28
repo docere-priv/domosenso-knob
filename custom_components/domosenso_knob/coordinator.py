@@ -33,7 +33,7 @@ from .const import (
     ACTION_SET_MODEL, ACTION_SET_SCREEN, ACTION_SET_SETTINGS, ACTION_SET_VALUES, CONF_DEVICE_ID, CONF_ROOMS,
     AIR_LIMIT, COMFORT_LIMIT, DEBOUNCE_S, DOMAIN, EVENT_INPUT, HOME_ID, HOME_VIEW, MEDIA_ID, OPT_ACTIVE_LEVEL,
     OPT_BRIGHTNESS_STEP, OPT_DIM_AFTER, OPT_DIM_LEVEL, OPT_OFF_AFTER, OPT_START_VIEW, OPT_VOLUME_STEP,
-    POCKET_STORE_KEY, PROTOCOL_VERSION, ROOMS_ATTRIBUTE, ROOMS_ENTITY, START_LAST, START_MODES)
+    OPT_WIFI_OFF_AFTER, POCKET_STORE_KEY, PROTOCOL_VERSION, ROOMS_ATTRIBUTE, ROOMS_ENTITY, START_LAST, START_MODES)
 from .dispatch import event_to_calls
 from .model import (
     GONE, Area, EntityState, KnobSettings, QuickAction, Snapshot, area_name, area_player, area_scenes,
@@ -69,6 +69,7 @@ def settings_from_options(options: Mapping[str, Any], store: Mapping[str, Any] |
         defaults,
         dim_after_s=int(options.get(OPT_DIM_AFTER, defaults.dim_after_s)),
         off_after_s=int(options.get(OPT_OFF_AFTER, defaults.off_after_s)),
+        wifi_off_after_min=int(options.get(OPT_WIFI_OFF_AFTER, defaults.wifi_off_after_min)),
         dim_level=int(options.get(OPT_DIM_LEVEL, defaults.dim_level)),
         active_level=int(options.get(OPT_ACTIVE_LEVEL, defaults.active_level)),
         start_view=str(options.get(OPT_START_VIEW, defaults.start_view)),
@@ -83,6 +84,7 @@ def settings_payload(settings: KnobSettings) -> dict:
         "v": PROTOCOL_VERSION,
         "dim_after_s": settings.dim_after_s,
         "off_after_s": settings.off_after_s,
+        "wifi_off_after_min": settings.wifi_off_after_min,
         "dim_level": settings.dim_level,
         "active_level": settings.active_level,
         "start_view": settings.start_view,
@@ -471,7 +473,10 @@ class KnobCoordinator:
             self._push_failure_logged = False
             self._task(self.async_connect(), "connect")
         else:
-            _LOGGER.debug("Knob %s disconnected", self.node)
+            # Normal for a knob that switched its Wi-Fi off (wifi_off_after_min) or is out of range:
+            # one info line, no warning; nothing is pushed until it is back.
+            _LOGGER.info("Knob %s disconnected (Wi-Fi off or out of reach); it gets everything again on wake",
+                         self.node)
             self._waiting_for_actions = False
 
     # -- event handlers --

@@ -99,6 +99,8 @@ OPT_DIM_AFTER = "dim_after_s"
 # Seconds without a touch or turn before the screen goes off (0: never). At or below dim_after_s the
 # firmware goes straight to off.
 OPT_OFF_AFTER = "off_after_s"
+# Minutes without use before the knob switches its Wi-Fi off (0: never); it reconnects on wake.
+OPT_WIFI_OFF_AFTER = "wifi_off_after_min"
 OPT_DIM_LEVEL = "dim_level"
 OPT_ACTIVE_LEVEL = "active_level"
 OPT_VOLUME_STEP = "volume_step"

@@ -1,0 +1,47 @@
+{
+  "title": "Domosenso Knob",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Knopf wählen",
+        "description": "Die ESPHome-Geräte mit dem Projekt domosenso.knob.",
+        "data": {
+          "device_id": "Knopf"
+        }
+      }
+    },
+    "abort": {
+      "no_devices": "Kein ESPHome-Knopf gefunden. Füge den Knopf zuerst in der ESPHome-Integration hinzu.",
+      "already_configured": "Dieser Knopf ist bereits eingerichtet."
+    }
+  },
+  "entity": {
+    "number": {
+      "dim_after": {
+        "name": "Dimmen nach"
+      },
+      "dim_level": {
+        "name": "Dimmstufe"
+      }
+    },
+    "select": {
+      "start_view": {
+        "name": "Startansicht",
+        "state": {
+          "last": "Zuletzt verwendet",
+          "_home": "Übersicht"
+        }
+      }
+    },
+    "text": {
+      "quick_actions": {
+        "name": "Schnellaktionen"
+      }
+    }
+  },
+  "exceptions": {
+    "invalid_actions": {
+      "message": "Die Schnellaktionen sind kein gültiges JSON: {error}"
+    }
+  }
+}

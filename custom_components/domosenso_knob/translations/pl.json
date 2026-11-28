@@ -1,0 +1,47 @@
+{
+  "title": "Domosenso Knob",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Wybierz pokrętło",
+        "description": "Urządzenia ESPHome z projektem domosenso.knob.",
+        "data": {
+          "device_id": "Pokrętło"
+        }
+      }
+    },
+    "abort": {
+      "no_devices": "Nie znaleziono pokrętła ESPHome. Najpierw dodaj pokrętło w integracji ESPHome.",
+      "already_configured": "To pokrętło jest już skonfigurowane."
+    }
+  },
+  "entity": {
+    "number": {
+      "dim_after": {
+        "name": "Przyciemnij po"
+      },
+      "dim_level": {
+        "name": "Poziom przyciemnienia"
+      }
+    },
+    "select": {
+      "start_view": {
+        "name": "Widok startowy",
+        "state": {
+          "last": "Ostatnio używany",
+          "_home": "Przegląd"
+        }
+      }
+    },
+    "text": {
+      "quick_actions": {
+        "name": "Szybkie akcje"
+      }
+    }
+  },
+  "exceptions": {
+    "invalid_actions": {
+      "message": "Szybkie akcje nie są poprawnym JSON-em: {error}"
+    }
+  }
+}

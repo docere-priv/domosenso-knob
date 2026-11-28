@@ -1,0 +1,47 @@
+{
+  "title": "Domosenso Knob",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Pick the knob",
+        "description": "The ESPHome devices whose project is domosenso.knob.",
+        "data": {
+          "device_id": "Knob"
+        }
+      }
+    },
+    "abort": {
+      "no_devices": "No ESPHome knob was found. Add the knob in the ESPHome integration first.",
+      "already_configured": "This knob is already set up."
+    }
+  },
+  "entity": {
+    "number": {
+      "dim_after": {
+        "name": "Dim after"
+      },
+      "dim_level": {
+        "name": "Dim level"
+      }
+    },
+    "select": {
+      "start_view": {
+        "name": "Start view",
+        "state": {
+          "last": "Last used",
+          "_home": "Overview"
+        }
+      }
+    },
+    "text": {
+      "quick_actions": {
+        "name": "Quick actions"
+      }
+    }
+  },
+  "exceptions": {
+    "invalid_actions": {
+      "message": "The quick actions are not valid JSON: {error}"
+    }
+  }
+}

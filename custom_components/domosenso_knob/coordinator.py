@@ -1,0 +1,491 @@
+"""KnobCoordinator: one config entry, one ESPHome knob.
+
+It fills a Snapshot from Home Assistant's registries and states, keeps the model, and pushes
+`set_model`, `set_settings` and `set_values` to the knob; it turns the knob's events into service
+calls (dispatch.py).
+
+Connection: the knob counts as connected while any of its own ESPHome entities is available (HA's
+ESPHome integration marks all of them unavailable when the API connection drops). Each change
+from not connected to connected sends set_model, set_settings, then set_values for the start view.
+When the actions are not registered yet (right after a Home Assistant start) it waits for
+`set_model` to be registered.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import asdict, replace
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EVENT_SERVICE_REGISTERED, STATE_UNAVAILABLE
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.debounce import Debouncer
+from homeassistant.helpers.event import async_track_state_change_event
+
+from .const import (
+    ACTION_SET_MODEL, ACTION_SET_SETTINGS, ACTION_SET_VALUES, CONF_DEVICE_ID, CONF_ROOMS, DEBOUNCE_S,
+    EVENT_INPUT, HOME_ID, HOME_VIEW, OPT_ACTIONS, OPT_DIM_AFTER, OPT_DIM_LEVEL, OPT_START_VIEW,
+    POCKET_STORE_KEY, PROTOCOL_VERSION, START_LAST)
+from .dispatch import event_to_calls
+from .model import Area, EntityState, KnobSettings, QuickAction, Snapshot, build_model
+from .values import build_values
+
+_LOGGER = logging.getLogger(__name__)
+
+ESPHOME = "esphome"
+
+
+# --- settings in the config entry's options ----------------------------------------------------
+
+
+def actions_from_list(raw: Any) -> tuple[QuickAction, ...]:
+    """Quick actions from their JSON form: [{entity_id, label, icon?, confirm?, area?}].
+
+    Raises ValueError for anything else, so the text entity can refuse it.
+    """
+    if not isinstance(raw, list):
+        raise ValueError("quick actions must be a JSON list")
+    out = []
+    for item in raw:
+        if not isinstance(item, Mapping) or not isinstance(item.get("entity_id"), str) or "." not in item["entity_id"]:
+            raise ValueError(f"a quick action needs an entity_id: {item!r}")
+        label = item.get("label")
+        out.append(QuickAction(
+            entity_id=item["entity_id"],
+            label=label if isinstance(label, str) and label else item["entity_id"],
+            icon=item.get("icon") if isinstance(item.get("icon"), str) else None,
+            confirm=bool(item.get("confirm", False)),
+            area=item.get("area") if isinstance(item.get("area"), str) else None))
+    return tuple(out)
+
+
+def actions_to_list(actions: tuple[QuickAction, ...]) -> list[dict]:
+    return [{k: v for k, v in asdict(a).items() if v not in (None, False)} for a in actions]
+
+
+def settings_from_options(options: Mapping[str, Any]) -> KnobSettings:
+    defaults = KnobSettings()
+    try:
+        actions = actions_from_list(options.get(OPT_ACTIONS, []))
+    except ValueError:
+        _LOGGER.warning("Knob quick actions in the config entry are not valid; none are used")
+        actions = ()
+    return replace(
+        defaults,
+        dim_after_s=int(options.get(OPT_DIM_AFTER, defaults.dim_after_s)),
+        dim_level=int(options.get(OPT_DIM_LEVEL, defaults.dim_level)),
+        start_view=str(options.get(OPT_START_VIEW, defaults.start_view)),
+        actions=actions)
+
+
+def settings_payload(settings: KnobSettings) -> dict:
+    """The `settings` variable of knob_set_settings (the quick actions travel in the model)."""
+    return {
+        "v": PROTOCOL_VERSION,
+        "dim_after_s": settings.dim_after_s,
+        "dim_level": settings.dim_level,
+        "active_level": settings.active_level,
+        "start_view": settings.start_view,
+        "volume_step": settings.volume_step,
+        "brightness_step": settings.brightness_step,
+    }
+
+
+# --- the snapshot adapter ----------------------------------------------------------------------
+
+
+class _States(Mapping[str, EntityState]):
+    """Home Assistant's states as the core's EntityState, read on demand."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self._hass = hass
+
+    def __getitem__(self, entity_id: str) -> EntityState:
+        state = self._hass.states.get(entity_id)
+        if state is None:
+            raise KeyError(entity_id)
+        return EntityState(state.state, state.attributes)
+
+    def __contains__(self, entity_id: object) -> bool:
+        return isinstance(entity_id, str) and self._hass.states.get(entity_id) is not None
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._hass.states.async_entity_ids())
+
+    def __len__(self) -> int:
+        return self._hass.states.async_entity_ids_count()
+
+
+def snapshot_from_hass(hass: HomeAssistant, rooms: tuple, store: Mapping[str, Any] | None) -> Snapshot:
+    """The Snapshot the core needs: shown entities by area, as Pocket's home-model.js places them
+    (`shown` and `areaOfEntity`): not hidden, not disabled, no entity category; the entity's own
+    area, else its device's, unless the device is disabled."""
+    devices = dr.async_get(hass)
+    by_area: dict[str, list[str]] = {}
+    for entry in er.async_get(hass).entities.values():
+        if entry.hidden_by or entry.disabled_by or entry.entity_category:
+            continue
+        device = devices.async_get(entry.device_id) if entry.device_id else None
+        if device is not None and device.disabled_by:
+            continue
+        area = entry.area_id or (device.area_id if device else None)
+        if area:
+            by_area.setdefault(area, []).append(entry.entity_id)
+    areas = tuple(Area(a.id, a.name) for a in ar.async_get(hass).async_list_areas())
+    return Snapshot(areas=areas, entities_by_area={k: tuple(v) for k, v in by_area.items()},
+                    states=_States(hass), rooms=tuple(rooms), store=store)
+
+
+def model_entities(model: Mapping[str, Any]) -> set[str]:
+    """The entities whose state the knob shows or offers."""
+    out = {e["entity"] for e in model.get("media", {}).values()}
+    for entry in model.get("light", {}).values():
+        out.add(entry["entity"])
+        out.update(s["id"] for s in entry.get("scenes", ()))
+    out.update(a["id"] for actions in model.get("actions", {}).values() for a in actions)
+    return out
+
+
+def start_view_options(model: Mapping[str, Any]) -> list[str]:
+    options = [START_LAST, HOME_ID]
+    for entry in model.get("carousel", ()):
+        options.extend(f"{entry['id']}/{view}" for view in entry.get("views", ()))
+    return options
+
+
+# --- the coordinator ---------------------------------------------------------------------------
+
+
+class KnobCoordinator:
+    """Owns one config entry and one ESPHome knob device."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.device_id: str = entry.data[CONF_DEVICE_ID]
+        self.settings = settings_from_options(entry.options)
+        self.model: dict = {}
+        self.connected = False
+        self._focus: tuple[str, str] = (HOME_ID, HOME_VIEW)
+        self._waiting_for_actions = False
+        self._store: Mapping[str, Any] | None = None
+        self._store_failure_logged = False
+        self._store_subscribed = False
+        self._listeners: list[Callable[[], None]] = []
+        self._unsubs: list[Callable[[], None]] = []
+        self._unsub_models: Callable[[], None] | None = None
+        self._unsub_own: Callable[[], None] | None = None
+        self._watched_model: set[str] = set()
+        self._watched_own: set[str] = set()
+        self._send_lock = asyncio.Lock()
+        self._values_debouncer = Debouncer(hass, _LOGGER, cooldown=DEBOUNCE_S, immediate=False,
+                                           function=self._async_push_values)
+        self._model_debouncer = Debouncer(hass, _LOGGER, cooldown=DEBOUNCE_S, immediate=False,
+                                          function=self._async_refresh_model)
+
+    # -- the device --
+
+    @property
+    def device(self) -> dr.DeviceEntry | None:
+        return dr.async_get(self.hass).async_get(self.device_id)
+
+    @property
+    def node(self) -> str | None:
+        """The device's node name as HA's ESPHome integration names its actions ("-" -> "_")."""
+        device = self.device
+        if device is None:
+            return None
+        for entry_id in device.config_entries:
+            entry = self.hass.config_entries.async_get_entry(entry_id)
+            if entry is not None and entry.domain == ESPHOME and entry.data.get("device_name"):
+                return str(entry.data["device_name"]).replace("-", "_")
+        return None
+
+    def _action(self, suffix: str) -> str | None:
+        node = self.node
+        return f"{node}_{suffix}" if node else None
+
+    # -- life cycle --
+
+    async def async_start(self) -> None:
+        self._store = await self._async_load_store()
+        self.model = self._build_model()
+        hass = self.hass
+        self._unsubs += [
+            hass.bus.async_listen(EVENT_INPUT, self._on_input),
+            hass.bus.async_listen(ar.EVENT_AREA_REGISTRY_UPDATED, self._on_registry),
+            hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, self._on_registry),
+            hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, self._on_registry),
+            hass.bus.async_listen(EVENT_SERVICE_REGISTERED, self._on_service_registered),
+        ]
+        self._track_model()
+        self._track_own()
+        self._update_connected()
+
+    async def async_stop(self) -> None:
+        for unsub in self._unsubs:
+            unsub()
+        self._unsubs.clear()
+        for unsub in (self._unsub_models, self._unsub_own):
+            if unsub:
+                unsub()
+        self._unsub_models = self._unsub_own = None
+        self._values_debouncer.async_shutdown()
+        self._model_debouncer.async_shutdown()
+
+    @callback
+    def async_add_listener(self, update: Callable[[], None]) -> Callable[[], None]:
+        """Entities register here to redraw after a model or settings change."""
+        self._listeners.append(update)
+        return lambda: self._listeners.remove(update)
+
+    def _notify(self) -> None:
+        for update in list(self._listeners):
+            update()
+
+    # -- Pocket's home store --
+
+    async def _async_load_store(self) -> Mapping[str, Any] | None:
+        """Pocket's home store from the frontend's system data, or None.
+
+        Uses homeassistant.components.frontend.storage.async_system_store: the store behind the
+        `frontend/get_system_data` websocket command. It is not a documented API for integrations.
+        """
+        try:
+            from homeassistant.components.frontend.storage import async_system_store  # noqa: PLC0415
+
+            store = await async_system_store(self.hass)
+            if not self._store_subscribed:
+                self._store_subscribed = True
+                self._unsubs.append(store.async_subscribe(POCKET_STORE_KEY, self._on_store))
+            data = store.data.get(POCKET_STORE_KEY)
+            return data if isinstance(data, Mapping) else None
+        except Exception as err:  # noqa: BLE001 - any failure means: no store
+            if not self._store_failure_logged:
+                self._store_failure_logged = True
+                _LOGGER.info("Pocket's home store (%s) could not be read, the knob uses none: %s",
+                             POCKET_STORE_KEY, err)
+            return None
+
+    @callback
+    def _on_store(self) -> None:
+        self.hass.async_create_task(self._async_reload_store())
+
+    async def _async_reload_store(self) -> None:
+        self._store = await self._async_load_store()
+        self._model_debouncer.async_schedule_call()
+
+    # -- model --
+
+    def _snapshot(self) -> Snapshot:
+        rooms = self.entry.options.get(CONF_ROOMS) or self.entry.data.get(CONF_ROOMS) or ()
+        return snapshot_from_hass(self.hass, rooms, self._store)
+
+    def _lang(self) -> str:
+        return (self.hass.config.language or "en").split("-")[0]
+
+    def _build_model(self) -> dict:
+        return build_model(self._snapshot(), self.settings, self._lang())
+
+    def start_view_options(self) -> list[str]:
+        return start_view_options(self.model)
+
+    def _set_model(self, model: dict) -> bool:
+        """Keep a new model; True when it differs from the one the knob has."""
+        if model == self.model:
+            return False
+        self.model = model
+        self._track_model()
+        self._notify()
+        return True
+
+    # -- tracking --
+
+    def _track_model(self) -> None:
+        wanted = model_entities(self.model)
+        if wanted == self._watched_model:
+            return
+        if self._unsub_models:
+            self._unsub_models()
+        self._watched_model = wanted
+        self._unsub_models = (async_track_state_change_event(self.hass, sorted(wanted), self._on_model_state)
+                              if wanted else None)
+
+    def _own_entities(self) -> set[str]:
+        """The knob's ESPHome entities (not this integration's settings entities)."""
+        return {e.entity_id for e in er.async_entries_for_device(er.async_get(self.hass), self.device_id)
+                if e.platform == ESPHOME}
+
+    def _track_own(self) -> None:
+        wanted = self._own_entities()
+        if wanted == self._watched_own:
+            return
+        if self._unsub_own:
+            self._unsub_own()
+        self._watched_own = wanted
+        self._unsub_own = (async_track_state_change_event(self.hass, sorted(wanted), self._on_own_state)
+                           if wanted else None)
+
+    def _device_available(self) -> bool:
+        if not self._watched_own:
+            # A knob without entities of its own: its registered actions are all there is to go by.
+            action = self._action(ACTION_SET_MODEL)
+            return bool(action) and self.hass.services.has_service(ESPHOME, action)
+        for entity_id in self._watched_own:
+            state = self.hass.states.get(entity_id)
+            if state is not None and state.state != STATE_UNAVAILABLE:
+                return True
+        return False
+
+    @callback
+    def _update_connected(self) -> None:
+        available = self._device_available()
+        if available == self.connected:
+            return
+        self.connected = available
+        if available:
+            _LOGGER.debug("Knob %s connected", self.node)
+            self.hass.async_create_task(self.async_connect())
+        else:
+            _LOGGER.debug("Knob %s disconnected", self.node)
+            self._waiting_for_actions = False
+
+    # -- event handlers --
+
+    @callback
+    def _on_own_state(self, event: Event) -> None:
+        self._update_connected()
+
+    @callback
+    def _on_model_state(self, event: Event) -> None:
+        self._values_debouncer.async_schedule_call()
+
+    @callback
+    def _on_registry(self, event: Event) -> None:
+        self._track_own()
+        self._update_connected()
+        self._model_debouncer.async_schedule_call()
+
+    @callback
+    def _on_service_registered(self, event: Event) -> None:
+        if (self._waiting_for_actions and event.data.get("domain") == ESPHOME
+                and event.data.get("service") == self._action(ACTION_SET_MODEL)):
+            self.hass.async_create_task(self.async_connect())
+
+    @callback
+    def _on_input(self, event: Event) -> None:
+        data = event.data
+        if "device_id" in data:
+            if data["device_id"] != self.device_id:
+                return
+        elif str(data.get("knob", "")).replace("-", "_") != self.node:
+            return
+        area, view, kind = data.get("area"), data.get("view"), data.get("kind")
+        if isinstance(area, str) and area:
+            self._focus = (area, view if isinstance(view, str) else "")
+        if kind == "focus":
+            self.hass.async_create_task(self._async_push_values())
+            return
+        for domain, service, service_data in event_to_calls(data, self.model, self.settings,
+                                                            states=_States(self.hass)):
+            self.hass.async_create_task(self._async_call(domain, service, service_data))
+
+    async def _async_call(self, domain: str, service: str, data: dict) -> None:
+        try:
+            await self.hass.services.async_call(domain, service, data, blocking=True)
+        except HomeAssistantError as err:
+            _LOGGER.warning("Knob: %s.%s %s failed: %s", domain, service, data, err)
+
+    # -- pushes --
+
+    async def _async_send(self, suffix: str, variable: str, payload: Any) -> bool:
+        action = self._action(suffix)
+        if action is None:
+            _LOGGER.warning("Knob device %s has no ESPHome node name; nothing sent", self.device_id)
+            return False
+        text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False,
+                                                                  separators=(",", ":"))
+        try:
+            await self.hass.services.async_call(ESPHOME, action, {variable: text}, blocking=True)
+        except HomeAssistantError as err:
+            _LOGGER.debug("Knob: %s.%s failed: %s", ESPHOME, action, err)
+            return False
+        return True
+
+    def _start_focus(self) -> tuple[str, str]:
+        view = self.settings.start_view
+        if view == HOME_ID:
+            return (HOME_ID, HOME_VIEW)
+        if view != START_LAST and "/" in view:
+            area, _, sub = view.partition("/")
+            return (area, sub)
+        return self._focus
+
+    def _current_focus(self) -> tuple[str, str]:
+        area, view = self._focus
+        # An area the model no longer has falls back to the overview.
+        if area == HOME_ID or any(e["id"] == area for e in self.model.get("carousel", ())):
+            return (area, view)
+        return (HOME_ID, HOME_VIEW)
+
+    async def async_connect(self) -> None:
+        """Everything the knob needs after a (re)connect: model, settings, values."""
+        action = self._action(ACTION_SET_MODEL)
+        if not action or not self.hass.services.has_service(ESPHOME, action):
+            self._waiting_for_actions = True
+            _LOGGER.debug("Knob %s: waiting for its actions to be registered", self.node)
+            return
+        self._waiting_for_actions = False
+        async with self._send_lock:
+            if not self.connected:
+                return
+            self._set_model(self._build_model())
+            self._focus = self._start_focus()
+            await self._async_send(ACTION_SET_MODEL, "model", self.model)
+            await self._async_send(ACTION_SET_SETTINGS, "settings", settings_payload(self.settings))
+            await self._async_send_values()
+
+    async def _async_send_values(self) -> None:
+        area, view = self._current_focus()
+        await self._async_send(ACTION_SET_VALUES, "values", build_values(self._snapshot(), self.model, area, view))
+
+    async def _async_push_values(self) -> None:
+        """The values of the current focus; the model first when the states changed it."""
+        if not self.connected or self._waiting_for_actions:
+            return
+        async with self._send_lock:
+            if self._set_model(self._build_model()):
+                await self._async_send(ACTION_SET_MODEL, "model", self.model)
+            await self._async_send_values()
+
+    async def _async_refresh_model(self) -> None:
+        """After a registry or store change: a new model goes to the knob, with its values."""
+        changed = self._set_model(self._build_model())
+        if not changed or not self.connected or self._waiting_for_actions:
+            return
+        async with self._send_lock:
+            await self._async_send(ACTION_SET_MODEL, "model", self.model)
+            await self._async_send_values()
+
+    # -- settings --
+
+    async def async_update_settings(self, **changes: Any) -> None:
+        """Store changed settings in the entry's options and send them to the knob."""
+        options = {**self.entry.options, **changes}
+        self.hass.config_entries.async_update_entry(self.entry, options=options)
+        self.settings = settings_from_options(options)
+        self._notify()
+        if not self.connected or self._waiting_for_actions:
+            return
+        if OPT_ACTIONS in changes:
+            await self._async_refresh_model()
+        else:
+            async with self._send_lock:
+                await self._async_send(ACTION_SET_SETTINGS, "settings", settings_payload(self.settings))

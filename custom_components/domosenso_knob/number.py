@@ -1,0 +1,55 @@
+"""Number settings: dim after (s) and dim level (%)."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from homeassistant.components.number import NumberEntity, NumberMode
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import PERCENTAGE, UnitOfTime
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+
+from .const import OPT_DIM_AFTER, OPT_DIM_LEVEL
+from .entity import KnobSettingEntity
+
+
+@dataclass(frozen=True)
+class _Spec:
+    key: str
+    option: str
+    attr: str
+    low: int
+    high: int
+    unit: str
+    mode: NumberMode
+
+
+SPECS = (
+    _Spec("dim_after", OPT_DIM_AFTER, "dim_after_s", 5, 600, UnitOfTime.SECONDS, NumberMode.BOX),
+    _Spec("dim_level", OPT_DIM_LEVEL, "dim_level", 1, 50, PERCENTAGE, NumberMode.SLIDER),
+)
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry,
+                            async_add_entities: AddConfigEntryEntitiesCallback) -> None:
+    async_add_entities(KnobNumber(entry.runtime_data, spec) for spec in SPECS)
+
+
+class KnobNumber(KnobSettingEntity, NumberEntity):
+    _attr_native_step = 1
+
+    def __init__(self, coordinator, spec: _Spec) -> None:
+        super().__init__(coordinator, spec.key)
+        self._spec = spec
+        self._attr_native_min_value = spec.low
+        self._attr_native_max_value = spec.high
+        self._attr_native_unit_of_measurement = spec.unit
+        self._attr_mode = spec.mode
+
+    @property
+    def native_value(self) -> int:
+        return getattr(self.coordinator.settings, self._spec.attr)
+
+    async def async_set_native_value(self, value: float) -> None:
+        clamped = max(self._spec.low, min(self._spec.high, round(value)))
+        await self.coordinator.async_update_settings(**{self._spec.option: clamped})

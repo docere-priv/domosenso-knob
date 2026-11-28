@@ -45,3 +45,26 @@ STRINGS: dict[str, dict[str, str]] = {
         "confirm": "Potwierdź",
     },
 }
+
+# The config entry: the knob's device, and the settings kept in its options.
+CONF_DEVICE_ID = "device_id"
+CONF_ROOMS = "rooms"
+OPT_DIM_AFTER = "dim_after_s"
+OPT_DIM_LEVEL = "dim_level"
+OPT_START_VIEW = "start_view"
+OPT_ACTIONS = "actions"
+
+# The ESPHome device's `project:` name, as HA's ESPHome integration splits it into
+# manufacturer and model.
+PROJECT_MANUFACTURER = "domosenso"
+PROJECT_MODEL = "knob"
+
+# The start view options besides `<area>/<view>`, and the view sent with the overview.
+START_LAST = "last"
+HOME_VIEW = "overview"
+
+# The frontend system data key of Pocket's home store (catalog, components/pocket).
+POCKET_STORE_KEY = "domosenso-pocket-home"
+
+# Pushes to the knob wait this long for more changes.
+DEBOUNCE_S = 0.25

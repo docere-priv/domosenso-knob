@@ -1,62 +1,74 @@
 # Domosenso Knob
 
 A Home Assistant custom integration (`domosenso_knob`) that drives the Domosenso **knob**: a
-handheld round controller (Guition JC3636K718C, ESP32-S3, 1.8" round touch display, rotary
-encoder, LED ring) running fixed ESPHome firmware. The firmware knows kinds of view (overview,
-media, light, quick actions); this integration tells it which rooms, players, lights, scenes and
-quick actions the home has, and turns the knob's events into service calls. A new room needs no
-firmware build.
+handheld round controller (Guition JC3636K718C, ESP32-S3, 1.8" round touch display, a detent knob,
+an LED ring, haptics) running fixed ESPHome firmware. The firmware knows kinds of view (the
+overview, Media, Light, Climate & air, a menu, a wheel, quick actions); this integration tells it
+which rooms, players, lights, scenes, sensors and quick actions the home has, and turns the knob's
+events into service calls. A new room needs no firmware build.
 
-The firmware is the `knob` component of the [Domosenso catalog](https://github.com/zerostorypoints/domosenso).
-The protocol between the two is specified there as SPEC-058.
+The firmware is the `knob` component of the [Domosenso catalog](https://github.com/zerostorypoints/domosenso)
+([its README](https://github.com/zerostorypoints/domosenso/blob/main/components/knob/README.md):
+the board, the first flash, using the knob). The protocol between the two is specified there as
+[SPEC-058](https://github.com/zerostorypoints/domosenso/blob/main/.ai/specs/SPEC-058-2026-11-28-knob.md).
 
 ## Requirements
 
 - Home Assistant 2026.9 or newer (Python 3.14.2 or newer, as Home Assistant's own floor).
 - The ESPHome integration, with the knob adopted in it.
-- The knob running the Domosenso knob firmware from the catalog component `knob`, whose project
-  name is `domosenso.knob`. Firmware and integration pair by protocol version (v1 here); on a
-  mismatch the knob shows "update the integration".
+- The knob running the firmware of the catalog component `knob` (ESPHome project
+  `domosenso.knob`). Firmware and integration pair by protocol version:
+
+  | domosenso_knob | protocol | knob (catalog component) |
+  |---|---|---|
+  | 0.1.0 | v1 | 0.1.0 |
+
+  On a mismatch the knob shows "Update the integration".
 
 ## Install
 
-With HACS: add `https://github.com/docere-priv/domosenso-knob` as a custom repository of type
-Integration, install **Domosenso Knob** and restart Home Assistant.
+With HACS: HACS → ⋮ → Custom repositories → `https://github.com/docere-priv/domosenso-knob`, type
+**Integration** → Add. Then download **Domosenso Knob** and restart Home Assistant.
 
 By hand: copy `custom_components/domosenso_knob/` into your Home Assistant configuration's
 `custom_components/` directory and restart.
 
 ## Set up
 
-1. Flash the knob with the firmware from the catalog component `knob` (see its README), and adopt
-   the node in **Settings > Devices & services > ESPHome**.
+1. Flash the knob with the firmware from the catalog component `knob` (its README: a factory backup,
+   the factory image over USB, then the device file over the air), and adopt the node in
+   **Settings → Devices & services → ESPHome** with its API key.
 2. **Allow the device to perform Home Assistant actions** is *not* needed, leave it off: Home
    Assistant's ESPHome integration passes the knob's `esphome.*` events without it, and Home
    Assistant calling the knob's own actions (`knob_set_model` and the others) never needs it.
-3. Add the integration: **Settings > Devices & services > Add integration > Domosenso Knob**, and
-   pick the knob from the list of ESPHome devices of the project `domosenso.knob`.
+3. Add the integration: **Settings → Devices & services → Add integration → Domosenso Knob**, and
+   pick the knob from the list of ESPHome devices of the project `domosenso.knob`. One entry per
+   knob.
 
-The integration then builds the model from your areas, media players, lights and scenes, and sends
-it to the knob whenever it changes.
+The integration then builds the model from your areas, media players, lights, scenes and sensors,
+and sends it to the knob whenever it changes. The knob leaves "Waiting for Home Assistant" and shows
+the Apartment.
 
-## Settings entities
+## Settings
 
-Each knob gets these entities on its device (entity category `config`):
+### Entities
 
-| entity | what | default |
-|---|---|---|
-| `number.<knob>_dim_after` | seconds without touch before the screen dims | 20 |
-| `number.<knob>_dim_level` | backlight level when dimmed, 1-50 % (mapped onto a visible range) | 10 |
-| `number.<knob>_active_brightness` | backlight level when active, 10-100 % | 40 |
-| `number.<knob>_volume_step` | volume change per detent, 1-20 % | 1 |
-| `number.<knob>_brightness_step` | brightness change per detent, 1-25 % | 5 |
-| `select.<knob>_start_view` | the view shown on waking: last used, overview or a room's view | last used |
+Each knob gets these entities on its device (entity category `config`; Home Assistant names them
+after the device, so a knob in an area may get the area's name in front):
 
-## Per-room settings
+| entity | what | range | default |
+|---|---|---|---|
+| `number.<knob>_dim_after` | seconds without a touch or turn before the screen dims | 5-600 s | 20 |
+| `number.<knob>_dim_level` | backlight level when dimmed, mapped onto the visible range | 1-50 % | 10 |
+| `number.<knob>_active_brightness` | backlight level when in use (translation key `active_level`) | 10-100 % | 40 |
+| `number.<knob>_volume_step` | volume change per detent | 1-20 % | 1 |
+| `number.<knob>_brightness_step` | brightness change per detent | 1-25 % | 5 |
+| `select.<knob>_start_view` | the screen after a wake: `last` (last used), `_home` (overview), `mode:rooms`, `mode:climate`, `mode:media`, `mode:lights`, or a room's view `<area>/<view>` | | `last` |
 
-The rest of the knob's settings live in the integration's own storage
-(`.storage/domosenso_knob.<entry_id>`), one entry per Home Assistant area plus the apartment's
-quick actions and the radar link:
+### Per-room settings, quick actions and the radar link
+
+The rest lives in the integration's own storage (`.storage/domosenso_knob.<entry_id>`), one entry
+per Home Assistant area plus the apartment's quick actions and the radar link:
 
 ```json
 {"areas": {"<area_id>": {"visible": true, "position": 0, "views": ["media", "light", "climate"],
@@ -64,66 +76,138 @@ quick actions and the radar link:
  "home_actions": [], "radar": {"enabled": false, "entity_id": null}}
 ```
 
+- `views` decides what the knob offers in the room **and whether the room is in the menu's modes**:
+  without `media` it is not in Media, without `light` not in Lights, without `climate` not in
+  Climate & air; an area with no view is hidden.
 - `media_player: null` is the default player (the rooms sensor's, else the area's); `scenes: null`
-  (or an empty list) is all the area's scenes in the default order. A chosen player that Home
-  Assistant no longer has falls back to the default; a favourite scene that is gone is left out of
-  the list, and only when all of them are gone are all the area's scenes used. A quick action or a
-  radar sensor that is gone is not used. Each gone entity is warned about once in the log; the
+  (or an empty list) is all the area's scenes in the default order, up to 24. A chosen player that
+  Home Assistant no longer has falls back to the default; a favourite scene that is gone is left
+  out of the list, and only when all of them are gone are all the area's scenes used. A quick action
+  or a radar sensor that is gone is not used. Each gone entity is warned about once in the log; the
   store keeps the choice for when it comes back.
 - A quick action is `{entity_id, label, icon, confirm}`: one of your own `automation`, `script`,
   `scene`, `button` or `input_button` entities; an automation is started with
-  `automation.trigger` and keeps its conditions. Up to 12 per list reach the knob.
+  `automation.trigger` and keeps its conditions. Up to 12 per list reach the knob. The icon is kept
+  and sent, but the knob does not draw it yet.
 - The radar link switches the knob's screen on when a presence sensor turns on and off when it
-  turns off; an unavailable or unknown sensor never switches it off.
+  turns off; an unavailable or unknown sensor never switches it off. Without it the screen only
+  dims.
 
-A settings card edits them over two websocket commands, for admins only:
-`domosenso_knob/settings` `{entry_id}` returns the settings and the choices (areas and what each
-has, players, scenes, the entities a quick action can start, presence sensors), and
-`domosenso_knob/settings/update` `{entry_id, patch}` deep-merges a patch (objects merge, lists are
-replaced, `null` puts a setting back to its default). The knob gets the change at once, or on its
-next connect. The prototype's `text.<knob>_quick_actions` entity is moved into the store on the
-first start and removed.
+The prototype's `text.<knob>_quick_actions` entity is moved into the store on the first start and
+removed.
+
+### The settings card
+
+The catalog component `knob` ships the **Knob settings** dashboard with `custom:knob-settings-card`
+(rendered by `domosenso`, for admins). The card edits everything above and shows the number
+entities as rows that open Home Assistant's more-info. Card options: `entry_id` (optional: without
+it, the one loaded knob; with two knobs, one card per `entry_id`) and `lang`.
+
+### Websocket API
+
+Two commands, for admins only:
+
+- `domosenso_knob/settings` `{entry_id}` returns `{settings, areas, players, scenes,
+  actions_available, radar_candidates}`: the stored settings and the choices (areas and what each
+  has, players, each area's scenes, the entities a quick action can start, presence sensors).
+- `domosenso_knob/settings/update` `{entry_id, patch}` deep-merges a patch (objects merge, lists
+  are replaced, `null` puts a setting back to its default) and returns `{settings}`.
+
+The knob gets a change at once, or on its next connect.
 
 ## Where the rooms come from
 
 By default the rooms are your Home Assistant areas, in registry order, each with its first media
-player and its light group or first light. If the optional template sensor `sensor.knob_home_rooms`
-exists, the integration uses it instead: its attribute `rooms` lists the rooms in the order and with
-the media players you choose. The Domosenso catalog's `knob` component renders this sensor from a
-home's inputs; you can also define it yourself.
+player, its light group or first light, and its temperature, humidity and air sensors found by
+device class. If the optional template sensor `sensor.knob_home_rooms` exists, its rooms come
+first: its attribute `rooms` lists them in the order and with the media players, lights and sensors
+you choose (its state is the number of rooms), and Home Assistant's other areas follow. The catalog's `knob` component
+renders this sensor from a home's inputs; you can also define it yourself:
 
-## Protocol
+```yaml
+template:
+  - sensor:
+      - name: Knob home rooms
+        unique_id: knob_home_rooms
+        default_entity_id: sensor.knob_home_rooms
+        state: "1"
+        attributes:
+          rooms: >-
+            [{"id": "living_room", "area": "living_room", "name": "Living room",
+              "media": ["media_player.living_room_speaker"], "lights": ["light.living_room"],
+              "climate": {"temperature": "sensor.living_room_temperature"},
+              "air": {"co2": "sensor.living_room_co2"}}]
+```
 
-Protocol v1 is specified in the catalog as SPEC-058 ("The protocol, version 1"): four ESPHome
-actions down (`knob_set_model`, `knob_set_values`, `knob_set_settings`, `knob_set_screen`), one
-event up (`esphome.knob_input`). Limits: 16 carousel entries, 12 quick actions, 24 scenes and 8
-sources per area, 48 characters per label (a source name travels whole, for `select_source`; the
-knob cuts it for display), a model of at most 32768 bytes as sent. Above 24576 bytes the
-integration warns; above 32768 it cuts scenes per area, then sources, until the model fits, and
-logs the cut once.
+A room has a string `id` and, optionally, `area` (the Home Assistant area id, else the `id`),
+`name`, `media`, `lights`, `climate` (`temperature`, `humidity`) and `air` (`score`, `co2`,
+`pm2_5`, `voc`, `nox`). A room whose area Home Assistant does not have stays out.
 
-### The menu's modes
+With the catalog's Pocket, its home store gives each area's type (an outside area comes last in
+Climate & air). Climate & air's levels (good, fair, poor) come from the catalog's `climate-air`
+helpers (`input_number.climate_air_<reading>_fair|poor`,
+`input_number.climate_air_<room>_temp_low|high`, `humidity_low|high`), as Pocket judges them;
+without helpers they are null and the knob shows no colours.
 
-The model also lists `modes` (`rooms`, `climate`, `media`, `lights`, minus those with nothing in
-them), `climate_rooms` (the areas with a temperature, humidity or air sensor, outside last) and
-`light_rooms`. The pseudo-area `_media` is the area whose player plays, else the last one the knob
-used for media, else the first; it stays on the room it shows while that room plays. The last
-media room is kept in memory only, so a restart of Home Assistant or a reload forgets it. The
-`climate` view's `level` is the worst of the room's readings against climate-air's helpers
-(`input_number.climate_air_<reading>_fair|poor` and `input_number.climate_air_<room>_temp_low|high`,
-`humidity_low|high`), as Pocket judges them; `air_level` is the worst of the air readings alone
-(what the knob's "Air" line says), and `levels` each air reading's own. Without helpers they are
-null. A hidden area (not visible, or no views) is left out everywhere.
+## What the knob sends, and what the integration calls
+
+| the person | the knob sends (`esphome.knob_input`) | the integration calls |
+|---|---|---|
+| turns on Media | `turn`, the new volume 0-100 | `media_player.volume_set` |
+| turns on Light | `turn`, the new brightness 0-100 | `light.turn_on` `brightness_pct`; a light group: only its members that are on, by the same change, so a scene keeps its balance |
+| taps a Media button | `tap` `play`, `next` or `prev` | `media_play_pause`, `media_next_track`, `media_previous_track` |
+| picks an input on the wheel | `action` `source:<name>` | `media_player.select_source` (an input the player no longer has is refused) |
+| picks a scene on the wheel | `action` `scene.<id>` | `scene.turn_on` |
+| runs a quick action | `action` `<entity id>` | `automation.trigger`, `script.turn_on`, `scene.turn_on`, `button.press`, `input_button.press` |
+| moves to a room or a view | `focus` | none; the integration pushes that view's values |
+
+The Media mode stands for the room whose player plays, else the last one the knob used for media,
+else the first; it stays on the room it shows while that room plays. The last media room is kept
+in memory only, so a restart of Home Assistant or a reload forgets it.
+
+## Protocol v1
+
+Specified in the catalog as [SPEC-058](https://github.com/zerostorypoints/domosenso/blob/main/.ai/specs/SPEC-058-2026-11-28-knob.md)
+("The protocol, version 1"): four ESPHome actions down (`knob_set_model`, `knob_set_values`,
+`knob_set_settings`, `knob_set_screen`), one event up (`esphome.knob_input` with
+`{knob, area, view, kind, target, value}`). Within v1 keys are only added; the knob ignores what
+it does not know.
+
+Limits: 16 carousel entries, 16 climate rooms, 16 light rooms, 12 quick actions per list, 24 scenes
+and 8 sources per area, 48 characters per label (a source name travels whole, for
+`select_source`; the knob cuts it for display), a model of at most 32768 bytes as sent. Above 24576
+bytes the integration warns; above 32768 it cuts scenes per area, then sources, until the model
+fits, and logs the cut once. Values are sent only when they differ from the last ones the knob got.
+
+## Troubleshooting
+
+- **"Waiting for Home Assistant"** on the knob: the integration is not added for this knob, or no
+  area has a player, a light or a climate sensor (or every area's views are off).
+- **"Update the integration"**: install the release that pairs with the knob's firmware (table
+  above).
+- **A turn in Media moves the wrong player**: the area holds several players, or the player has no
+  area. Choose the room's player on the settings card, or list it in `sensor.knob_home_rooms`.
+- Debug logging: `logger: logs: custom_components.domosenso_knob: debug`.
 
 ## Development
 
 ```
 uv sync
-uv run pytest
+uv run pytest tests -q
 ```
 
-`tools/knob_probe.py` is a development helper for probing a unit (for example the backlight duty
-sweep); the integration never sends its development modes.
+The tests run on `pytest-homeassistant-custom-component` pinned to Home Assistant 2026.9.2, with
+Pocket parity cases from the catalog's Pocket test cases.
+
+`tools/knob_probe.py` talks protocol v1 to a unit over the ESPHome native API without Home
+Assistant (an invented demo home, every event printed), for example the backlight duty sweep:
+
+```
+uv run tools/knob_probe.py --host <knob>.local --secrets <esphome dir>/secrets.yaml --duty-sweep 5,10,20
+```
+
+It reads the API key from the secrets file and never prints it. Its development mode
+(`knob_set_screen` `duty:<per mille>`) is never sent by the integration.
 
 ## Licence
 

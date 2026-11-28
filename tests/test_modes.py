@@ -151,6 +151,7 @@ def test_media_pseudo_area_prefers_playing():
     values = build_values(snap, model, "_media", "media", media_last="den")
     assert values["area"] == "_media" and values["view"] == "media"
     assert values["media"]["state"] == "playing" and values["media"]["area_label"] == "Study"
+    assert values["media"]["area"] == "study"
 
 
 def test_media_pseudo_area_falls_back_to_last_then_first():
@@ -213,8 +214,12 @@ def test_hidden_area_absent_everywhere():
 def test_views_setting_limits_room_views():
     model = build_model(with_settings(home(), {"den": {"views": ["climate", "light"]}}), SETTINGS, "en")
     assert {c["id"]: c.get("views") for c in model["carousel"]}["den"] == ["light", "climate"]
-    # The lens and the modes still reach the den's player.
-    assert "den" in model["media"]
+    # The views govern the modes too: no media view, not in the Media mode.
+    assert "den" not in model["media"]
+    assert resolve_media_area(model, home().states, last="den") == "study"
+    model = build_model(with_settings(home(), {"den": {"views": ["media"]}}), SETTINGS, "en")
+    assert "den" not in model["light_rooms"] and "den" not in [r["id"] for r in model["climate_rooms"]]
+    assert "den" not in model["light"]
 
 
 def test_position_orders_rooms_then_default_order():
@@ -308,18 +313,88 @@ async def test_start_view_mode_options(hass):
 
 
 async def test_gone_entity_registered_but_without_state_is_not_warned(hass, caplog):
-    """At a Home Assistant start an entity is in the registry before its state: not gone yet."""
+    """At a Home Assistant start an entity is in the registry before its state: not gone, and while
+    Home Assistant starts its fallback to the default player warns nothing."""
+    from homeassistant.core import CoreState
     from homeassistant.helpers import entity_registry as er
     ctx = await make_setup(hass)
     await go_online(ctx)
     er.async_get(hass).async_get_or_create("media_player", "demo", "hall_tv", suggested_object_id="hall_tv")
     caplog.set_level(logging.WARNING)
     coordinator = ctx.entry.runtime_data
+    hass.set_state(CoreState.starting)
     await coordinator.async_update_store({"areas": {ctx.lounge.id: {"media_player": "media_player.hall_tv"}}})
-    assert coordinator.store_view["areas"][ctx.lounge.id]["media_player"] == "media_player.hall_tv"
+    assert coordinator.store_data["areas"][ctx.lounge.id]["media_player"] == "media_player.hall_tv"
+    assert coordinator.model["media"][ctx.lounge.id]["entity"] == "media_player.lounge_speaker"
     assert not [r for r in caplog.records if r.levelname == "WARNING" and "hall_tv" in r.getMessage()]
+    hass.set_state(CoreState.running)
     # Its state arrives: the model takes it.
     hass.states.async_set("media_player.hall_tv", "idle")
     await hass.async_block_till_done()
     await later(hass, 0.3)
     assert coordinator.model["media"][ctx.lounge.id]["entity"] == "media_player.hall_tv"
+    assert not [r for r in caplog.records if r.levelname == "WARNING" and "hall_tv" in r.getMessage()]
+
+
+async def test_unavailable_override_falls_back_and_warns_once(hass, caplog):
+    ctx = await make_setup(hass)
+    await go_online(ctx)
+    coordinator = ctx.entry.runtime_data
+    hass.states.async_set("media_player.hall_tv", "idle")
+    await coordinator.async_update_store({"areas": {ctx.lounge.id: {"media_player": "media_player.hall_tv"}}})
+    assert coordinator.model["media"][ctx.lounge.id]["entity"] == "media_player.hall_tv"
+    caplog.set_level(logging.WARNING)
+    hass.states.async_set("media_player.hall_tv", "unavailable")
+    await hass.async_block_till_done()
+    await later(hass, 0.3)
+    await coordinator.async_update_store({"radar": {"enabled": False}})  # one more rebuild
+    assert coordinator.model["media"][ctx.lounge.id]["entity"] == "media_player.lounge_speaker"
+    notes = [r for r in caplog.records if r.levelname == "WARNING" and "hall_tv" in r.getMessage()]
+    assert len(notes) == 1 and "unavailable" in notes[0].getMessage()
+
+
+def test_media_resolution_is_sticky():
+    snap = home(states={"media_player.den_speaker": st("playing"), "media_player.study_radio": st("playing")})
+    model = build_model(snap, SETTINGS, "en")
+    # Both play: the one shown stays; with none shown, the first.
+    assert resolve_media_area(model, snap.states, last="study") == "study"
+    assert resolve_media_area(model, snap.states, last=None) == "den"
+
+
+async def test_media_turn_goes_to_shown_area(hass):
+    """A turn after another player started, before the values push, goes to the player shown; and
+    that player keeps the view while it plays."""
+    from homeassistant.helpers import area_registry as ar
+    from homeassistant.helpers import entity_registry as er
+    from pytest_homeassistant_custom_component.common import async_mock_service
+
+    from custom_components.domosenso_knob.const import EVENT_INPUT
+    ctx = await make_setup(hass)
+    study = ar.async_get(hass).async_create("Study")
+    entry = er.async_get(hass).async_get_or_create("media_player", "demo", "study_radio",
+                                                   suggested_object_id="study_radio")
+    er.async_get(hass).async_update_entity(entry.entity_id, area_id=study.id)
+    hass.states.async_set(entry.entity_id, "idle", {"volume_level": 0.5})
+    hass.states.async_set("media_player.lounge_speaker", "playing", {"volume_level": 0.3})
+    volume = async_mock_service(hass, "media_player", "volume_set")
+    await go_online(ctx)
+    await later(hass, 1)
+
+    def fire(kind, value="0"):
+        hass.bus.async_fire(EVENT_INPUT, {"device_id": ctx.device.id, "area": "_media", "view": "media",
+                                          "kind": kind, "target": "", "value": value})
+
+    fire("focus")
+    await hass.async_block_till_done()
+    assert ctx.knob.last("set_values")["media"]["area"] == ctx.lounge.id
+    # The study's radio starts playing, and the lounge stops: before the push, the turn goes to the lounge.
+    hass.states.async_set(entry.entity_id, "playing", {"volume_level": 0.5})
+    hass.states.async_set("media_player.lounge_speaker", "paused", {"volume_level": 0.3})
+    fire("turn", "40")
+    await hass.async_block_till_done()
+    assert volume[-1].data["entity_id"] == "media_player.lounge_speaker"
+    # With the lounge playing again, the study's radio does not take the view.
+    hass.states.async_set("media_player.lounge_speaker", "playing", {"volume_level": 0.3})
+    await hass.async_block_till_done()
+    await later(hass, 0.3)
+    assert ctx.knob.last("set_values")["media"]["area"] == ctx.lounge.id

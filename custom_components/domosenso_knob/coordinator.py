@@ -22,7 +22,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_SERVICE_REGISTERED, STATE_OFF, STATE_ON, STATE_UNAVAILABLE
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.core import CoreState, Event, HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -212,7 +212,10 @@ class KnobCoordinator:
         self.model: dict = {}
         self.connected = False
         self._focus: tuple[str, str] = (HOME_ID, HOME_VIEW)
-        self._media_last: str | None = None  # the last area the knob used for media
+        # The last area the knob used for media, and the area the Media mode's values last showed
+        # (what a turn or tap on `_media` goes to). In memory only: a restart forgets them.
+        self._media_last: str | None = None
+        self._media_shown: str | None = None
         self._waiting_for_actions = False
         self._store: Mapping[str, Any] | None = None
         self._store_failure_logged = False
@@ -369,7 +372,10 @@ class KnobCoordinator:
 
     def _build_model(self) -> dict:
         self.store_view = resolve(self.store_data, self._entity_exists, self._gone_warned,
-                                  lambda note: _LOGGER.warning("Knob settings: %s", note))
+                                  lambda note: _LOGGER.warning("Knob settings: %s", note),
+                                  unavailable=self._entity_unavailable, # Until Home Assistant has started (EVENT_HOMEASSISTANT_STARTED), players may not
+                                  # have their state yet.
+                                  quiet_unavailable=self.hass.state is not CoreState.running)
         return build_model(self._snapshot(), self.settings, self._lang(), logged_cuts=self._logged_cuts)
 
     def _entity_exists(self, entity_id: str) -> bool:
@@ -377,6 +383,10 @@ class KnobCoordinator:
         entity is registered before its integration sets its state; that is not gone yet (the model
         uses the default until the state arrives, and the state change rebuilds it)."""
         return self.hass.states.get(entity_id) is not None or er.async_get(self.hass).async_get(entity_id) is not None
+
+    def _entity_unavailable(self, entity_id: str) -> bool:
+        state = self.hass.states.get(entity_id)
+        return state is None or state.state in GONE
 
     def start_view_options(self) -> list[str]:
         return start_view_options(self.model)
@@ -509,6 +519,10 @@ class KnobCoordinator:
             # The knob now shows its own value: the next values go out even when they equal the
             # last ones sent, so a player that refuses or clamps the change corrects the knob.
             self._last_values = None
+        if area == MEDIA_ID and self._media_shown in self.model.get("media", {}):
+            # The Media mode acts on the player the knob shows, not on one that started since the
+            # last values push; only before any push does dispatch resolve `_media` itself.
+            data = {**data, "area": self._media_shown}
         for domain, service, service_data in event_to_calls(data, self.model, self.settings,
                                                             states=_States(self.hass), media_last=self._media_last):
             self._task(self._async_call(domain, service, service_data), f"{domain}.{service}")
@@ -598,14 +612,18 @@ class KnobCoordinator:
         """The values of the current focus, unless the knob already has exactly these."""
         area, view = self._current_focus()
         snapshot = self._snapshot()
+        resolved = None
         if area == MEDIA_ID:
             # What the Media mode shows is now the last area used for media.
-            self._media_last = resolve_media_area(self.model, snapshot.states, self._media_last) or self._media_last
+            resolved = resolve_media_area(self.model, snapshot.states, self._media_last)
+            self._media_last = resolved or self._media_last
         values = build_values(snapshot, self.model, area, view, media_last=self._media_last)
         if values == self._last_values:
             return
         if await self._async_send(ACTION_SET_VALUES, "values", values):
             self._last_values = values
+            if area == MEDIA_ID:
+                self._media_shown = resolved
 
     async def _async_push_values(self) -> None:
         """The values of the current focus; the model first when a state change may have changed it

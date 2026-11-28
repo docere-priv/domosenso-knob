@@ -85,11 +85,16 @@ async def _async_migrate_text_actions(hass: HomeAssistant, entry: ConfigEntry,
             if all(a["entity_id"] != action["entity_id"] for a in target):
                 target.append(action)
                 moved += 1
-        await coordinator.knob_store.async_update(
-            {"home_actions": home, "areas": {a: {"actions": items} for a, items in areas.items()}})
-        _LOGGER.info("Knob: %d quick actions moved from the text entity into the knob's settings", moved)
-        hass.config_entries.async_update_entry(
-            entry, options={k: v for k, v in entry.options.items() if k != OPT_ACTIONS})
+        try:
+            await coordinator.knob_store.async_update(
+                {"home_actions": home, "areas": {a: {"actions": items} for a, items in areas.items()}})
+        except Exception as err:  # noqa: BLE001 - a store that cannot save must not stop the knob
+            # The option stays, so the next start tries again.
+            _LOGGER.warning("Knob: the old quick actions could not be moved into the knob's settings: %s", err)
+        else:
+            _LOGGER.info("Knob: %d quick actions moved from the text entity into the knob's settings", moved)
+            hass.config_entries.async_update_entry(
+                entry, options={k: v for k, v in entry.options.items() if k != OPT_ACTIONS})
     registry = er.async_get(hass)
     old = registry.async_get_entity_id("text", DOMAIN, f"{coordinator.device_id}_{OLD_TEXT_KEY}")
     if old:

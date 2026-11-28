@@ -225,21 +225,32 @@ def store_entities(data: Mapping[str, Any]) -> set[str]:
 
 
 def resolve(data: Mapping[str, Any], exists: Callable[[str], bool], warned: set[str],
-            warn: Callable[[str], None]) -> dict:
-    """The settings as the model uses them: an overridden player that Home Assistant no longer has
-    falls back to the default (None), and so do favourite scenes that are all gone (a gone one is
-    left out of the list). The stored data keeps the owner's choice, for when the entity comes back.
+            warn: Callable[[str], None], *, unavailable: Callable[[str], bool] | None = None,
+            quiet_unavailable: bool = False) -> dict:
+    """The settings as the model uses them: an overridden player that Home Assistant no longer has,
+    or that is unavailable or unknown (`unavailable`), falls back to the default (None), and so do
+    favourite scenes that are all gone (a gone one is left out of the list). The stored data keeps
+    the owner's choice, for when the entity comes back.
 
     `warned` is the caller's memory, updated in place: each gone entity is warned about once until
-    it comes back.
+    it comes back. `quiet_unavailable` (Home Assistant still starting): an unavailable player falls
+    back without a warning, and is warned about once it is still unavailable later.
     """
     view = copy.deepcopy(dict(data))
     gone: dict[str, str] = {}
+    quiet: set[str] = set()
     for area_id, area in view.get("areas", {}).items():
         player = area.get("media_player")
         if player and not exists(player):
             gone[f"{area_id}:{player}"] = (f"the media player {player} chosen for area {area_id} is gone; "
                                            "the default player is used")
+            area["media_player"] = None
+        elif player and unavailable is not None and unavailable(player):
+            key = f"{area_id}:{player}"
+            gone[key] = (f"the media player {player} chosen for area {area_id} is unavailable; "
+                         "the default player is used")
+            if quiet_unavailable:
+                quiet.add(key)
             area["media_player"] = None
         scenes = area.get("scenes")
         if scenes:
@@ -250,8 +261,8 @@ def resolve(data: Mapping[str, Any], exists: Callable[[str], bool], warned: set[
                                                   + ("it is left out" if kept else "all scenes are used"))
             area["scenes"] = kept or None
     for key, note in gone.items():
-        if key not in warned:
+        if key not in warned and key not in quiet:
             warn(note)
     warned.clear()
-    warned.update(gone)
+    warned.update(set(gone) - quiet)
     return view

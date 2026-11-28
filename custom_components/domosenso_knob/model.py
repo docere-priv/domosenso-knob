@@ -254,9 +254,11 @@ def visible_area_ids(snapshot: Snapshot) -> list[str]:
 
 
 def area_player(snapshot: Snapshot, area_id: str) -> str | None:
-    """The area's player: the settings' override while Home Assistant has it, else chosen_player."""
+    """The area's player: the settings' override while Home Assistant has it available, else
+    chosen_player (Review Focus 2: a gone or unavailable override falls back)."""
     override = knob_area(snapshot, area_id)["media_player"]
-    if isinstance(override, str) and override in snapshot.states:
+    state = snapshot.states.get(override) if isinstance(override, str) else None
+    if state is not None and state.state not in GONE:
         return override
     return chosen_player(snapshot, area_id)
 
@@ -299,15 +301,22 @@ def comfort_room(snapshot: Snapshot, area_id: str) -> str:
 
 
 def resolve_media_area(model: Mapping[str, Any], states: Mapping[str, EntityState], last: str | None) -> str | None:
-    """The area the Media mode (`_media`) stands for: the first whose player plays, else the last
-    one the knob used for media, else the first with media; None without any. In carousel order,
-    then the model's other media areas."""
+    """The area the Media mode (`_media`) stands for, sticky: `last` (the one the knob shows or
+    used last) while it plays, else the first whose player plays, else `last`, else the first with
+    media; None without any. In carousel order, then the model's other media areas. A second player
+    starting does not take the view from one that still plays."""
     media = model.get("media", {})
     order = [e["id"] for e in model.get("carousel", ()) if e["id"] in media]
     order += [a for a in media if a not in order]
-    for area in order:
+
+    def playing(area: str) -> bool:
         state = states.get(media[area]["entity"])
-        if state is not None and state.state == "playing":
+        return state is not None and state.state == "playing"
+
+    if last in media and playing(last):
+        return last
+    for area in order:
+        if playing(area):
             return area
     if last in media:
         return last
@@ -393,27 +402,27 @@ def build_model(snapshot: Snapshot, settings: KnobSettings, lang: str, *,
     for area_id in visible_area_ids(snapshot):
         allowed = knob_area(snapshot, area_id)["views"]
         label = cuts.label(_area_name(snapshot, area_id, lang))
-        has: dict[str, bool] = {}
-        player = area_player(snapshot, area_id)
-        lamp = chosen_light(snapshot, area_id)
+        # The area's `views` setting governs its room views and the modes alike: a room without
+        # `media` is not in the Media mode, without `light` not in Lights, without `climate` not in
+        # the Climate & air lens.
+        views: list[str] = []
+        player = area_player(snapshot, area_id) if "media" in allowed else None
+        lamp = chosen_light(snapshot, area_id) if "light" in allowed else None
         if player:
-            has["media"] = True
+            views.append("media")
             # Source names travel whole: select_source needs the exact name. The knob cuts them
             # for display only (knob_ui.cpp render_picker_).
             sources = sources_of(snapshot.states[player])
             media[area_id] = {"entity": player, "sources": cuts.items(f"sources of {player}", sources, MAX_SOURCES)}
         if lamp:
-            has["light"] = True
+            views.append("light")
             scenes = [{"id": sid, "label": cuts.label(snapshot.states[sid].attributes.get("friendly_name") or sid)}
                       for sid in area_scene_ids(snapshot, area_id)]
             light[area_id] = {"entity": lamp, "scenes": cuts.items(f"scenes of {lamp}", scenes, MAX_SCENES)}
             light_rooms.append(area_id)
-        if climate_sensors(snapshot, area_id):
-            has["climate"] = True
+        if "climate" in allowed and climate_sensors(snapshot, area_id):
+            views.append("climate")
             climate_rooms.append({"id": area_id, "label": label, "outside": is_outside(snapshot, area_id)})
-        # The room's views: what it has and its settings allow. The modes reach its player and light
-        # even when its own views leave them out.
-        views = [v for v in VIEWS if has.get(v) and v in allowed]
         if views:
             entries.append({"id": area_id, "label": label, "views": views})
 
@@ -422,11 +431,9 @@ def build_model(snapshot: Snapshot, settings: KnobSettings, lang: str, *,
     # Outside last (a stable sort keeps the order within).
     climate_rooms = cuts.items("climate rooms", sorted(climate_rooms, key=lambda r: r["outside"]), MAX_CLIMATE_ROOMS)
     light_rooms = cuts.items("light rooms", light_rooms, MAX_LIGHT_ROOMS)
-    # What no list keeps does not travel.
+    # What no list keeps does not travel: media follows the carousel, a light also the Lights mode.
     kept = {e["id"] for e in entries}
-    # The Media mode reaches players of rooms whose views leave media out: as many as the carousel.
-    media_order = [a for a in media if a in kept] + [a for a in media if a not in kept]
-    media = {a: media[a] for a in cuts.items("media rooms", media_order, MAX_CAROUSEL - 1)}
+    media = {k: v for k, v in media.items() if k in kept}
     light = {k: v for k, v in light.items() if k in kept or k in light_rooms}
     modes = [mode for mode, present in (("rooms", entries), ("climate", climate_rooms), ("media", media),
                                         ("lights", light_rooms)) if present]

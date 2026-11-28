@@ -169,6 +169,8 @@ def build_values(snapshot: Snapshot, model: dict, area: str, view: str, *, media
         resolved = resolve_media_area(model, snapshot.states, media_last)
         out["media"] = _media(snapshot, model["media"][resolved]["entity"] if resolved else None)
         if resolved:
+            # The area it stands for: the knob finds model.media[area].sources (the input wheel) by it.
+            out["media"]["area"] = resolved
             out["media"]["area_label"] = _area_label(snapshot, model, resolved)
     elif view == "media":
         out["media"] = _media(snapshot, model["media"].get(area, {}).get("entity"))

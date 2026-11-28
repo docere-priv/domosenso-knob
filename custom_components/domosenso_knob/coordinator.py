@@ -30,8 +30,8 @@ from homeassistant.helpers.event import async_track_state_change_event
 
 from .const import (
     ACTION_SET_MODEL, ACTION_SET_SETTINGS, ACTION_SET_VALUES, CONF_DEVICE_ID, CONF_ROOMS, DEBOUNCE_S,
-    DOMAIN, EVENT_INPUT, HOME_ID, HOME_VIEW, OPT_ACTIONS, OPT_ACTIVE_LEVEL, OPT_DIM_AFTER, OPT_DIM_LEVEL, OPT_START_VIEW,
-    POCKET_STORE_KEY, PROTOCOL_VERSION, ROOMS_ATTRIBUTE, ROOMS_ENTITY, START_LAST)
+    DOMAIN, EVENT_INPUT, HOME_ID, HOME_VIEW, OPT_ACTIONS, OPT_ACTIVE_LEVEL, OPT_DIM_AFTER, OPT_DIM_LEVEL,
+    OPT_START_VIEW, POCKET_STORE_KEY, PROTOCOL_VERSION, ROOMS_ATTRIBUTE, ROOMS_ENTITY, START_LAST)
 from .dispatch import event_to_calls
 from .model import Area, EntityState, KnobSettings, QuickAction, Snapshot, build_model
 from .values import build_values

@@ -447,6 +447,9 @@ def test_strings_have_climate_screen_keys():
     for lang, (humidity, air, outside) in expected.items():
         strings = build_model(home(), SETTINGS, lang)["strings"]
         assert (strings["humidity"], strings["air"], strings["outside"]) == (humidity, air, outside)
+        # The lower-case level words after the air word, the strings' own (the knob maps no case).
+        for level in ("good", "fair", "poor"):
+            assert strings[f"level_{level}_lc"] == strings[f"level_{level}"].lower()
 
 
 def summary(snap, area, view="carousel"):

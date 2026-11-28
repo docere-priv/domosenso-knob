@@ -8,14 +8,15 @@ names the JavaScript function it mirrors, and tests/test_pocket_parity.py holds 
 """
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from .const import (
-    HOME_ID, MAX_ACTIONS, MAX_CAROUSEL, MAX_LABEL, MAX_SCENES, MAX_SOURCES, PROTOCOL_VERSION,
-    STRINGS)
+    HOME_ID, MAX_ACTIONS, MAX_CAROUSEL, MAX_LABEL, MAX_MODEL_BYTES, MAX_SCENES, MAX_SOURCES,
+    MODEL_WARN_BYTES, PROTOCOL_VERSION, STRINGS)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -258,7 +259,7 @@ class _Cuts:
         the cuts not logged by the build before, so a cut warns once until it changes."""
         for note in self.notes:
             if logged is None or note not in logged:
-                _LOGGER.warning("Knob firmware limit applied: %s", note)
+                _LOGGER.warning("Knob firmware limit: %s", note)
         if logged is not None:
             logged.clear()
             logged.update(self.notes)
@@ -288,7 +289,9 @@ def build_model(snapshot: Snapshot, settings: KnobSettings, lang: str, *,
         lamp = chosen_light(snapshot, area_id)
         if player:
             views.append("media")
-            sources = [cuts.label(s) for s in sources_of(snapshot.states[player])]
+            # Source names travel whole: select_source needs the exact name. The knob cuts them
+            # for display only (knob_ui.cpp render_picker_).
+            sources = sources_of(snapshot.states[player])
             media[area_id] = {"entity": player, "sources": cuts.items(f"sources of {player}", sources, MAX_SOURCES)}
         if lamp:
             views.append("light")
@@ -314,8 +317,7 @@ def build_model(snapshot: Snapshot, settings: KnobSettings, lang: str, *,
                              "confirm": action.confirm})
     actions = {k: cuts.items(f"actions of {k}", v, MAX_ACTIONS) for k, v in actions.items()}
 
-    cuts.log(logged_cuts)
-    return {
+    model = {
         "v": PROTOCOL_VERSION,
         "lang": lang,
         "strings": dict(strings),
@@ -324,3 +326,38 @@ def build_model(snapshot: Snapshot, settings: KnobSettings, lang: str, *,
         "light": light,
         "actions": actions,
     }
+    fit_model(model, cuts)
+    cuts.log(logged_cuts)
+    return model
+
+
+def model_bytes(model: Mapping[str, Any]) -> int:
+    """The model's length as the knob receives it: the JSON text the coordinator sends (compact,
+    UTF-8, not ASCII-escaped)."""
+    return len(json.dumps(model, ensure_ascii=False, separators=(",", ":")).encode())
+
+
+def fit_model(model: dict, cuts: _Cuts) -> None:
+    """Keep the model within the knob's MAX_MODEL_BYTES, which refuses a larger one: cut the last
+    scene of the area with the most scenes, then the last source of the area with the most sources,
+    until it fits. Each area's cut is noted once; above MODEL_WARN_BYTES a note says so."""
+    size = model_bytes(model)
+    before: dict[tuple[str, str], int] = {}
+    for section, key in (("light", "scenes"), ("media", "sources")):
+        while size > MAX_MODEL_BYTES:
+            lists = [(len(entry[key]), area) for area, entry in model[section].items() if entry[key]]
+            if not lists:
+                break
+            _, area = max(lists)
+            before.setdefault((key, area), len(model[section][area][key]))
+            model[section][area][key].pop()
+            size = model_bytes(model)
+    for (key, area), count in before.items():
+        section = "light" if key == "scenes" else "media"
+        cuts.notes.append(f"{key} of {model[section][area]['entity']}: {count} cut to "
+                          f"{len(model[section][area][key])} to fit the model in {MAX_MODEL_BYTES} bytes")
+    if size > MAX_MODEL_BYTES:
+        cuts.notes.append(f"model still above {MAX_MODEL_BYTES} bytes after cutting scenes and sources: "
+                          "the knob refuses it and keeps its previous model")
+    elif size > MODEL_WARN_BYTES:
+        cuts.notes.append(f"model above {MODEL_WARN_BYTES} bytes, near the knob's limit of {MAX_MODEL_BYTES}")

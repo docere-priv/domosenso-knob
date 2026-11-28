@@ -25,6 +25,12 @@
       },
       "active_level": {
         "name": "Aktive Helligkeit"
+      },
+      "volume_step": {
+        "name": "Lautstärkeschritt"
+      },
+      "brightness_step": {
+        "name": "Helligkeitsschritt"
       }
     },
     "select": {

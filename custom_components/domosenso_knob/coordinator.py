@@ -30,10 +30,10 @@ from homeassistant.helpers.event import async_track_state_change_event
 
 from .const import (
     ACTION_SET_MODEL, ACTION_SET_SETTINGS, ACTION_SET_VALUES, CONF_DEVICE_ID, CONF_ROOMS, DEBOUNCE_S,
-    DOMAIN, EVENT_INPUT, HOME_ID, HOME_VIEW, OPT_ACTIONS, OPT_ACTIVE_LEVEL, OPT_DIM_AFTER, OPT_DIM_LEVEL,
-    OPT_START_VIEW, POCKET_STORE_KEY, PROTOCOL_VERSION, ROOMS_ATTRIBUTE, ROOMS_ENTITY, START_LAST)
+    DOMAIN, EVENT_INPUT, HOME_ID, HOME_VIEW, OPT_ACTIONS, OPT_ACTIVE_LEVEL, OPT_BRIGHTNESS_STEP, OPT_DIM_AFTER,
+    OPT_DIM_LEVEL, OPT_START_VIEW, OPT_VOLUME_STEP, POCKET_STORE_KEY, PROTOCOL_VERSION, ROOMS_ATTRIBUTE, ROOMS_ENTITY, START_LAST)
 from .dispatch import event_to_calls
-from .model import Area, EntityState, KnobSettings, QuickAction, Snapshot, build_model
+from .model import GONE, Area, EntityState, KnobSettings, QuickAction, Snapshot, build_model
 from .values import build_values
 
 _LOGGER = logging.getLogger(__name__)
@@ -82,6 +82,8 @@ def settings_from_options(options: Mapping[str, Any]) -> KnobSettings:
         dim_level=int(options.get(OPT_DIM_LEVEL, defaults.dim_level)),
         active_level=int(options.get(OPT_ACTIVE_LEVEL, defaults.active_level)),
         start_view=str(options.get(OPT_START_VIEW, defaults.start_view)),
+        volume_step=int(options.get(OPT_VOLUME_STEP, defaults.volume_step)),
+        brightness_step=int(options.get(OPT_BRIGHTNESS_STEP, defaults.brightness_step)),
         actions=actions)
 
 
@@ -176,6 +178,23 @@ def room_sensors(rooms: tuple[Mapping[str, Any], ...]) -> set[str]:
     return out
 
 
+# The attributes the model reads (sources, scene and area labels, light groups); a change of any
+# other attribute changes only the values.
+MODEL_ATTRIBUTES = ("source_list", "supported_features", "friendly_name", "entity_id", "is_hue_group",
+                    "hue_type")
+
+
+def changes_model(old: Any, new: Any) -> bool:
+    """Whether a state change of a model entity can change the model: the entity appears or goes,
+    turns unavailable or back, or changes an attribute the model reads. A volume, a brightness or
+    a track changes only the values."""
+    if old is None or new is None:
+        return True
+    if (old.state in GONE) != (new.state in GONE):
+        return True
+    return any(old.attributes.get(a) != new.attributes.get(a) for a in MODEL_ATTRIBUTES)
+
+
 def start_view_options(model: Mapping[str, Any]) -> list[str]:
     options = [START_LAST, HOME_ID]
     for entry in model.get("carousel", ()):
@@ -204,6 +223,13 @@ class KnobCoordinator:
         self._logged_cuts: set[str] = set()
         self._rooms_source: str | None = None  # firmware-limit cuts already warned about
         self._push_failure_logged = False
+        # The values payload the knob has (None: unknown, the next push goes out). Cleared on
+        # connect, on a focus event and with each model, so an equal push is skipped only while
+        # the knob still shows it.
+        self._last_values: dict | None = None
+        # A model entity changed in a way that can change the model (changes_model): the next
+        # values push rebuilds the model first.
+        self._model_dirty = False
         self._listeners: list[Callable[[], None]] = []
         self._unsubs: list[Callable[[], None]] = []
         self._unsub_models: Callable[[], None] | None = None
@@ -416,8 +442,10 @@ class KnobCoordinator:
     def _on_model_state(self, event: Event) -> None:
         if event.data.get("entity_id") == ROOMS_ENTITY:
             self._model_debouncer.async_schedule_call()
-        else:
-            self._values_debouncer.async_schedule_call()
+            return
+        if changes_model(event.data.get("old_state"), event.data.get("new_state")):
+            self._model_dirty = True
+        self._values_debouncer.async_schedule_call()
 
     @callback
     def _on_registry(self, event: Event) -> None:
@@ -443,6 +471,7 @@ class KnobCoordinator:
         if isinstance(area, str) and area:
             self._focus = (area, view if isinstance(view, str) else "")
         if kind == "focus":
+            self._last_values = None  # a new focus: the knob waits for this view's values
             self._task(self._async_push_values(), "push values")
             return
         for domain, service, service_data in event_to_calls(data, self.model, self.settings,
@@ -505,32 +534,47 @@ class KnobCoordinator:
             if not self.connected:
                 return
             self._set_model(self._build_model())
+            self._model_dirty = False
             self._focus = self._start_focus()
+            self._last_values = None
             await self._async_send(ACTION_SET_MODEL, "model", self.model)
             await self._async_send(ACTION_SET_SETTINGS, "settings", settings_payload(self.settings))
             await self._async_send_values()
 
+    async def _async_send_model(self) -> None:
+        self._last_values = None  # the knob asks for its focus again after a model
+        await self._async_send(ACTION_SET_MODEL, "model", self.model)
+
     async def _async_send_values(self) -> None:
+        """The values of the current focus, unless the knob already has exactly these."""
         area, view = self._current_focus()
-        await self._async_send(ACTION_SET_VALUES, "values", build_values(self._snapshot(), self.model, area, view))
+        values = build_values(self._snapshot(), self.model, area, view)
+        if values == self._last_values:
+            return
+        if await self._async_send(ACTION_SET_VALUES, "values", values):
+            self._last_values = values
 
     async def _async_push_values(self) -> None:
-        """The values of the current focus; the model first when the states changed it."""
+        """The values of the current focus; the model first when a state change may have changed it
+        (`_model_dirty`)."""
         if not self.connected or self._waiting_for_actions:
             return
         async with self._send_lock:
-            if self._set_model(self._build_model()):
-                await self._async_send(ACTION_SET_MODEL, "model", self.model)
+            if self._model_dirty:
+                self._model_dirty = False
+                if self._set_model(self._build_model()):
+                    await self._async_send_model()
             await self._async_send_values()
 
     async def _async_refresh_model(self) -> None:
         """After a registry or store change: a new model goes to the knob, with its values."""
         changed = self._set_model(self._build_model())
+        self._model_dirty = False
         self._track_model()  # the rooms' sensors can change while the model stays the same
         if not changed or not self.connected or self._waiting_for_actions:
             return
         async with self._send_lock:
-            await self._async_send(ACTION_SET_MODEL, "model", self.model)
+            await self._async_send_model()
             await self._async_send_values()
 
     # -- settings --

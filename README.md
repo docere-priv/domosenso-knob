@@ -30,8 +30,9 @@ By hand: copy `custom_components/domosenso_knob/` into your Home Assistant confi
 
 1. Flash the knob with the firmware from the catalog component `knob` (see its README), and adopt
    the node in **Settings > Devices & services > ESPHome**.
-2. Open the ESPHome device's options and enable **Allow the device to perform Home Assistant
-   actions**. The knob sends its input as events and receives its model through actions.
+2. **Allow the device to perform Home Assistant actions** is *not* needed, leave it off: Home
+   Assistant's ESPHome integration passes the knob's `esphome.*` events without it, and Home
+   Assistant calling the knob's own actions (`knob_set_model` and the others) never needs it.
 3. Add the integration: **Settings > Devices & services > Add integration > Domosenso Knob**, and
    pick the knob from the list of ESPHome devices of the project `domosenso.knob`.
 
@@ -47,10 +48,12 @@ Each knob gets these entities on its device (entity category `config`):
 | `number.<knob>_dim_after` | seconds without touch before the screen dims | 20 |
 | `number.<knob>_dim_level` | backlight level when dimmed, 1-50 % (mapped onto a visible range) | 10 |
 | `number.<knob>_active_brightness` | backlight level when active, 10-100 % | 40 |
+| `number.<knob>_volume_step` | volume change per detent, 1-20 % | 1 |
+| `number.<knob>_brightness_step` | brightness change per detent, 1-25 % | 5 |
 | `select.<knob>_start_view` | the view shown on waking: last used, overview or a room's view | last used |
 | `text.<knob>_quick_actions` | JSON list of quick actions (up to 255 characters) | empty |
 
-Volume moves 1 % and brightness 5 % per detent. A quick action is one of your own `automation`,
+A quick action is one of your own `automation`,
 `script`, `scene`, `button` or `input_button` entities; an automation is started with
 `automation.trigger` and keeps its conditions. The text entity's 255 characters hold a few
 actions; a larger store is planned with a settings card.
@@ -68,7 +71,10 @@ home's inputs; you can also define it yourself.
 Protocol v1 is specified in the catalog as SPEC-058 ("The protocol, version 1"): four ESPHome
 actions down (`knob_set_model`, `knob_set_values`, `knob_set_settings`, `knob_set_screen`), one
 event up (`esphome.knob_input`). Limits: 16 carousel entries, 12 quick actions, 24 scenes and 8
-sources per area, 48 characters per label, a model of at most 32768 bytes.
+sources per area, 48 characters per label (a source name travels whole, for `select_source`; the
+knob cuts it for display), a model of at most 32768 bytes as sent. Above 24576 bytes the
+integration warns; above 32768 it cuts scenes per area, then sources, until the model fits, and
+logs the cut once.
 
 ## Development
 

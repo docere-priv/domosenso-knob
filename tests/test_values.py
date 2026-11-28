@@ -12,7 +12,7 @@ def values(home, area, view, **states):
 def test_values_media_playing(home):
     v = values(home, "living_room", "media")
     assert v == {"area": "living_room", "view": "media", "media": {
-        "state": "playing", "title": "Devil Like Me", "artist": "Rainbow Kitten Surprise",
+        "state": "playing", "title": "Paper Lanterns", "artist": "The Quiet Orchard",
         "source": "Streaming", "volume": 34}}
 
 
@@ -66,6 +66,8 @@ def test_values_light_on_without_brightness_attr(home):
 def test_values_overview_playing(home):
     v = values(home, "_home", "overview")
     assert v["overview"]["playing"] == "Living room speaker · playing"
+    # The name and the state apart, for the knob to translate the state (strings["playing"]).
+    assert (v["overview"]["player"], v["overview"]["player_state"]) == ("Living room speaker", "playing")
     assert set(v) == {"area", "view", "overview"}
 
 
@@ -73,6 +75,7 @@ def test_values_overview_first_player_when_none_playing(home):
     v = values(home, "_home", "overview",
                **{"media_player.living_room_speaker": ("paused", {"friendly_name": "Living room speaker"})})
     assert v["overview"]["playing"] == "Living room speaker · paused"
+    assert v["overview"]["player_state"] == "paused"
 
 
 def test_values_overview_sensors(home):

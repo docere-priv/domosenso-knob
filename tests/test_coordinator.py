@@ -450,3 +450,100 @@ def test_rooms_with_non_string_area_are_invalid(area):
     from custom_components.domosenso_knob.coordinator import rooms_from_attribute
     assert rooms_from_attribute([{"id": "lounge", "area": area}]) is None
     assert rooms_from_attribute([{"id": "lounge", "area": "den"}, {"id": "hall"}]) is not None
+
+
+@pytest.mark.parametrize(("entity", "option", "default", "low", "high", "value"), [
+    ("number.knob_one_volume_step", "volume_step", 1, 1, 20, 3),
+    ("number.knob_one_brightness_step", "brightness_step", 5, 1, 25, 10),
+])
+async def test_step_change_resends_settings(setup, entity, option, default, low, high, value):
+    hass = setup.hass
+    state = hass.states.get(entity)
+    assert state.state == str(default)
+    assert (state.attributes["min"], state.attributes["max"]) == (low, high)  # the firmware's clamps
+    await go_online(setup)
+    setup.knob.clear()
+    await hass.services.async_call("number", "set_value", {"entity_id": entity, "value": value}, blocking=True)
+    assert setup.knob.kinds() == ["set_settings"]
+    assert setup.knob.last("set_settings")[option] == value
+    assert setup.entry.options[option] == value
+    assert hass.states.get(entity).state == str(value)
+
+
+async def test_step_is_kept_across_a_reload(setup):
+    hass = setup.hass
+    await hass.services.async_call("number", "set_value", {"entity_id": "number.knob_one_volume_step",
+                                                           "value": 4}, blocking=True)
+    assert await hass.config_entries.async_reload(setup.entry.entry_id)
+    await hass.async_block_till_done()
+    await go_online(setup)
+    assert setup.knob.last("set_settings")["volume_step"] == 4
+
+
+async def test_equal_values_are_not_pushed_again(setup):
+    hass = setup.hass
+    await go_online(setup)
+    await focus(setup, setup.lounge.id, "media")
+    await later(hass, 1)
+    setup.knob.clear()
+    # An attribute the values do not carry: the same payload, nothing sent.
+    hass.states.async_set(SPEAKER, "playing", {"volume_level": 0.3, "media_title": "Song A",
+                                               "friendly_name": "Lounge speaker", "media_position": 12})
+    await hass.async_block_till_done()
+    await later(hass, 0.3)
+    assert setup.knob.calls == []
+    # A focus event clears the memory: the knob gets the values again.
+    await focus(setup, setup.lounge.id, "media")
+    assert setup.knob.kinds() == ["set_values"]
+
+
+async def test_reconnect_pushes_values_again(setup):
+    hass = setup.hass
+    await go_online(setup)
+    await later(hass, 1)
+    await go_offline(setup)
+    setup.knob.clear()
+    await go_online(setup)
+    assert setup.knob.kinds() == ["set_model", "set_settings", "set_values"]
+
+
+async def test_value_change_does_not_rebuild_model(setup):
+    hass = setup.hass
+    coordinator = setup.entry.runtime_data
+    await go_online(setup)
+    await focus(setup, setup.lounge.id, "media")
+    await later(hass, 1)
+    builds = []
+    original = coordinator._build_model
+    coordinator._build_model = lambda: builds.append(1) or original()
+    setup.knob.clear()
+    hass.states.async_set(SPEAKER, "playing", {"volume_level": 0.4, "media_title": "Song A",
+                                               "friendly_name": "Lounge speaker"})
+    await hass.async_block_till_done()
+    await later(hass, 0.3)
+    assert setup.knob.kinds() == ["set_values"] and builds == []
+
+
+async def test_player_going_unavailable_resends_model(setup):
+    hass = setup.hass
+    await go_online(setup)
+    await focus(setup, setup.lounge.id, "media")
+    await later(hass, 1)
+    setup.knob.clear()
+    hass.states.async_set(SPEAKER, "unavailable", {"friendly_name": "Lounge speaker"})
+    await hass.async_block_till_done()
+    await later(hass, 0.3)
+    assert "set_model" in setup.knob.kinds()
+    assert setup.lounge.id not in setup.knob.last("set_model")["media"]
+
+
+def test_changes_model():
+    from homeassistant.core import State
+
+    from custom_components.domosenso_knob.coordinator import changes_model
+    on = State(LAMP, "on", {"brightness": 10, "friendly_name": "Lounge"})
+    assert not changes_model(on, State(LAMP, "on", {"brightness": 200, "friendly_name": "Lounge"}))
+    assert not changes_model(on, State(LAMP, "off", {"friendly_name": "Lounge"}))
+    assert changes_model(on, State(LAMP, "unavailable", {"friendly_name": "Lounge"}))
+    assert changes_model(on, State(LAMP, "on", {"brightness": 10, "friendly_name": "Den"}))
+    assert changes_model(on, None) and changes_model(None, on)

@@ -1,4 +1,5 @@
-"""Number settings: dim after (s), dim level (%) and active brightness (%)."""
+"""Number settings: dim after (s), dim level (%), active brightness (%) and the volume and brightness
+steps per detent (%). The steps' ranges are the firmware's clamps (knob_ui.cpp set_settings)."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -9,7 +10,7 @@ from homeassistant.const import PERCENTAGE, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import OPT_ACTIVE_LEVEL, OPT_DIM_AFTER, OPT_DIM_LEVEL
+from .const import OPT_ACTIVE_LEVEL, OPT_BRIGHTNESS_STEP, OPT_DIM_AFTER, OPT_DIM_LEVEL, OPT_VOLUME_STEP
 from .entity import KnobSettingEntity
 
 
@@ -28,6 +29,8 @@ SPECS = (
     _Spec("dim_after", OPT_DIM_AFTER, "dim_after_s", 5, 600, UnitOfTime.SECONDS, NumberMode.BOX),
     _Spec("dim_level", OPT_DIM_LEVEL, "dim_level", 1, 50, PERCENTAGE, NumberMode.SLIDER),
     _Spec("active_level", OPT_ACTIVE_LEVEL, "active_level", 10, 100, PERCENTAGE, NumberMode.SLIDER),
+    _Spec("volume_step", OPT_VOLUME_STEP, "volume_step", 1, 20, PERCENTAGE, NumberMode.SLIDER),
+    _Spec("brightness_step", OPT_BRIGHTNESS_STEP, "brightness_step", 1, 25, PERCENTAGE, NumberMode.SLIDER),
 )
 
 

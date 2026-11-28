@@ -25,6 +25,12 @@
       },
       "active_level": {
         "name": "Jasność aktywna"
+      },
+      "volume_step": {
+        "name": "Krok głośności"
+      },
+      "brightness_step": {
+        "name": "Krok jasności"
       }
     },
     "select": {

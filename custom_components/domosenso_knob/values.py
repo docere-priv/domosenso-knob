@@ -78,25 +78,30 @@ def _reading(snapshot: Snapshot, section: str, key: str) -> int | float | None:
     return None
 
 
-def _playing(snapshot: Snapshot, model: dict) -> str | None:
-    """"<player name> · <state>" of the first playing player of the model, else of the first."""
+def _overview_player(snapshot: Snapshot, model: dict) -> tuple[str, str] | None:
+    """(name, state) of the first playing player of the model, else of the first."""
     players = [entry["entity"] for area in model["carousel"] if (entry := model["media"].get(area["id"]))]
     states = [(p, snapshot.states[p]) for p in players if p in snapshot.states]
     pick = next((s for s in states if s[1].state == "playing"), states[0] if states else None)
     if pick is None:
         return None
-    return f"{pick[1].attributes.get('friendly_name') or pick[0]} · {pick[1].state}"
+    return (pick[1].attributes.get("friendly_name") or pick[0], pick[1].state)
 
 
 def build_values(snapshot: Snapshot, model: dict, area: str, view: str) -> dict:
     """The values of one view: only the keys it needs, plus `overview` for the home entry."""
     out: dict[str, Any] = {"area": area, "view": view}
     if area == HOME_ID:
+        player = _overview_player(snapshot, model)
         out["overview"] = {
             "temp": _reading(snapshot, "climate", "temperature"),
             "co2": _reading(snapshot, "air", "co2"),
             "aq": _reading(snapshot, "air", "score"),
-            "playing": _playing(snapshot, model),
+            # `player` and `player_state` let the knob translate the state through the model's
+            # strings; `playing` ("<name> · <state>", untranslated) stays for older firmware.
+            "playing": f"{player[0]} · {player[1]}" if player else None,
+            "player": player[0] if player else None,
+            "player_state": player[1] if player else None,
         }
     elif view == "media":
         out["media"] = _media(snapshot, model["media"].get(area, {}).get("entity"))

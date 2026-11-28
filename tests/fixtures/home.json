@@ -25,8 +25,8 @@
     "scene.living_room_relax": {"state": "2026-11-01T20:00:00+00:00", "attributes": {"friendly_name": "Evening"}},
     "scene.living_room_bright": {"state": "unknown", "attributes": {"friendly_name": "Bright"}},
     "media_player.living_room_speaker": {"state": "playing", "attributes": {
-      "friendly_name": "Living room speaker", "media_title": "Devil Like Me",
-      "media_artist": "Rainbow Kitten Surprise", "volume_level": 0.34, "source": "Streaming",
+      "friendly_name": "Living room speaker", "media_title": "Paper Lanterns",
+      "media_artist": "The Quiet Orchard", "volume_level": 0.34, "source": "Streaming",
       "source_list": ["Streaming", "TV"], "supported_features": 2048}},
     "media_player.bedroom_speaker": {"state": "idle", "attributes": {"friendly_name": "Bedroom speaker", "volume_level": 0.1}},
     "media_player.bedroom_old_box": {"state": "unavailable", "attributes": {"friendly_name": "Old box"}}

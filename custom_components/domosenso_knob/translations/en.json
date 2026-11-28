@@ -25,6 +25,12 @@
       },
       "active_level": {
         "name": "Active brightness"
+      },
+      "volume_step": {
+        "name": "Volume step"
+      },
+      "brightness_step": {
+        "name": "Brightness step"
       }
     },
     "select": {

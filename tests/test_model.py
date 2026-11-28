@@ -1,11 +1,11 @@
 import json
 from dataclasses import replace
 
-import pytest
-
-from custom_components.domosenso_knob.const import MAX_CAROUSEL, MAX_LABEL, MAX_SCENES
+from custom_components.domosenso_knob.const import (
+    MAX_CAROUSEL, MAX_LABEL, MAX_MODEL_BYTES, MAX_SCENES, MODEL_WARN_BYTES)
+from custom_components.domosenso_knob.dispatch import event_to_calls
 from custom_components.domosenso_knob.model import (
-    EntityState, KnobSettings, QuickAction, build_model, snapshot_from_dict)
+    EntityState, KnobSettings, QuickAction, build_model, model_bytes, snapshot_from_dict)
 
 SETTINGS = KnobSettings()
 
@@ -179,3 +179,84 @@ def test_model_keeps_21_scenes(raw_home):
 
 def test_settings_defaults():
     assert (SETTINGS.volume_step, SETTINGS.brightness_step, SETTINGS.active_level) == (1, 5, 40)
+
+
+# --- whole source names (dispatch matches them exactly) ------------------------------------------
+
+def test_model_keeps_long_source_names_whole(raw_home):
+    long_name = "Network streaming input with a very long vendor name, 61 chars"
+    raw_home["states"]["media_player.living_room_speaker"]["attributes"]["source_list"] = [long_name, "TV"]
+    model = build_model(snapshot_from_dict(raw_home), SETTINGS, "en")
+    assert model["media"]["living_room"]["sources"] == [long_name, "TV"]
+    calls = event_to_calls({"area": "living_room", "view": "media", "kind": "action",
+                            "target": f"source:{long_name}"}, model, SETTINGS)
+    assert calls == [("media_player", "select_source",
+                      {"entity_id": "media_player.living_room_speaker", "source": long_name})]
+
+
+# --- the model's size (the knob refuses more than MAX_MODEL_BYTES) -------------------------------
+
+def _big_home(raw_home, areas, scenes, sources=0, name_len=40):
+    """`areas` areas, each with a light, `scenes` scenes of long names and a player with `sources`."""
+    raw_home["areas"] = [{"id": f"a{i}", "name": f"Area {i}"} for i in range(areas)]
+    raw_home["rooms"] = []
+    raw_home["entities_by_area"] = {}
+    raw_home["states"] = {}
+    for i in range(areas):
+        ids = [f"light.l{i}"] + [f"scene.a{i}_scene_number_{j}" for j in range(scenes)]
+        raw_home["states"][f"light.l{i}"] = {"state": "on", "attributes": {}}
+        for j in range(scenes):
+            raw_home["states"][f"scene.a{i}_scene_number_{j}"] = {
+                "state": "unknown", "attributes": {"friendly_name": f"{j:02d}" + "ż" * (name_len - 2)}}
+        if sources:
+            ids.append(f"media_player.p{i}")
+            raw_home["states"][f"media_player.p{i}"] = {"state": "idle", "attributes": {
+                "supported_features": 2048, "source_list": [f"{k:02d}" + "S" * 300 for k in range(sources)]}}
+        raw_home["entities_by_area"][f"a{i}"] = ids
+    return snapshot_from_dict(raw_home)
+
+
+def test_model_size_is_the_sent_text_in_utf8():
+    model = {"label": "żż"}
+    assert model_bytes(model) == len('{"label":"żż"}'.encode())  # not "\\u017c" escapes
+
+
+def test_model_under_the_limit_is_not_cut(raw_home, caplog):
+    with caplog.at_level("WARNING"):
+        model = build_model(_big_home(raw_home, 3, 5), SETTINGS, "en")
+    assert all(len(e["scenes"]) == 5 for e in model["light"].values())
+    assert _cut_notes(caplog) == []
+
+
+def test_model_above_the_limit_cuts_scenes_until_it_fits(raw_home, caplog):
+    snap = _big_home(raw_home, 15, 24)
+    logged: set[str] = set()
+    with caplog.at_level("WARNING"):
+        model = build_model(snap, SETTINGS, "pl", logged_cuts=logged)
+        size = model_bytes(model)
+        assert size <= MAX_MODEL_BYTES
+        counts = [len(e["scenes"]) for e in model["light"].values()]
+        assert max(counts) - min(counts) <= 1 and max(counts) < 24  # evenly, from the longest lists
+        notes = _cut_notes(caplog)
+        assert any(f"to fit the model in {MAX_MODEL_BYTES} bytes" in n for n in notes)
+        assert size <= MODEL_WARN_BYTES or any("near the knob's limit" in n for n in notes)
+        build_model(snap, SETTINGS, "pl", logged_cuts=logged)
+        assert _cut_notes(caplog) == notes  # warned once
+
+
+def test_model_cuts_sources_when_scenes_are_not_enough(raw_home, caplog):
+    with caplog.at_level("WARNING"):
+        model = build_model(_big_home(raw_home, 15, 2, sources=8), SETTINGS, "en")
+    assert model_bytes(model) <= MAX_MODEL_BYTES
+    assert all(e["scenes"] == [] for e in model["light"].values())
+    assert any(len(e["sources"]) < 8 for e in model["media"].values())
+    assert any("sources of media_player." in n for n in _cut_notes(caplog))
+
+
+def test_model_near_the_limit_warns(raw_home, caplog):
+    snap = _big_home(raw_home, 15, 24, name_len=12)
+    with caplog.at_level("WARNING"):
+        model = build_model(snap, SETTINGS, "en")
+    assert MODEL_WARN_BYTES < model_bytes(model) <= MAX_MODEL_BYTES
+    assert all(len(e["scenes"]) == 24 for e in model["light"].values())
+    assert any("near the knob's limit" in n for n in _cut_notes(caplog))

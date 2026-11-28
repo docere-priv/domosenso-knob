@@ -1,11 +1,13 @@
 {
   "domain": "domosenso_knob",
   "name": "Domosenso Knob",
-  "codeowners": [],
+  "codeowners": ["@docere-priv"],
   "config_flow": true,
   "dependencies": ["esphome", "frontend"],
+  "documentation": "https://github.com/docere-priv/domosenso-knob",
   "integration_type": "device",
   "iot_class": "local_push",
+  "issue_tracker": "https://github.com/docere-priv/domosenso-knob/issues",
   "requirements": [],
   "version": "0.1.0"
 }

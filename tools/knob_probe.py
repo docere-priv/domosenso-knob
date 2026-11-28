@@ -199,7 +199,7 @@ class Probe:
         key = read_key(Path(self.args.secrets).expanduser())
         while True:
             self.disconnected.clear()
-            self.client = APIClient(self.args.host, 6053, None, noise_psk=key, client_info="knob-probe")
+            self.client = APIClient(self.args.host, self.args.port, None, noise_psk=key, client_info="knob-probe")
             try:
                 await self.client.connect(on_stop=self.on_stop, login=True)
             except Exception as err:  # noqa: BLE001 - any failure: try again
@@ -215,12 +215,24 @@ class Probe:
             self.client.subscribe_service_calls(self.on_service_call)
             if self.args.logs:
                 self.client.subscribe_logs(self.on_log, log_level=LogLevel.LOG_LEVEL_DEBUG)
+            if self.args.duty_sweep:
+                await self.sweep()
+                return
             await self.send_all()
             if self.args.screen:
                 await self.call("knob_set_screen", "mode", self.args.screen)
             await self.disconnected.wait()
             self.say("!! disconnected; reconnecting")
             await asyncio.sleep(2)
+
+    async def sweep(self) -> None:
+        """Backlight duties for finding the lowest visible one: nothing else is sent, so a knob that
+        Home Assistant drives keeps its model. Any touch or turn ends the test duty."""
+        for permille in self.args.duty_sweep:
+            await self.call("knob_set_screen", "mode", f"duty:{permille}")
+            self.say(f"== duty {permille / 10:.1f} % for {self.args.sweep_s} s")
+            await asyncio.sleep(self.args.sweep_s)
+        await self.call("knob_set_screen", "mode", "on")
 
     def on_log(self, msg) -> None:
         line = msg.message.decode(errors="replace") if isinstance(msg.message, bytes) else str(msg.message)
@@ -241,6 +253,10 @@ def main() -> None:
     parser.add_argument("--dim-level", type=int, default=5)
     parser.add_argument("--screen", choices=["on", "dim", "off"], help="send knob_set_screen once connected")
     parser.add_argument("--logs", action="store_true", help="print the knob's own log lines")
+    parser.add_argument("--duty-sweep", type=lambda v: [int(x) for x in v.split(",")],
+                        help="only show these backlight duties (per mille, e.g. 2,5,10,20,40), then on")
+    parser.add_argument("--sweep-s", type=float, default=5.0, help="seconds per duty of --duty-sweep")
+    parser.add_argument("--port", type=int, default=6053)
     args = parser.parse_args()
     probe = Probe(args)
     try:

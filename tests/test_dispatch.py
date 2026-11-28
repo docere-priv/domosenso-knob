@@ -118,3 +118,64 @@ def test_local_navigation_calls_nothing(kind):
 
 def test_unknown_area_calls_nothing():
     assert event_to_calls(event("turn", value=40, area="attic"), MODEL, SETTINGS) == []
+
+
+# --- a light group: the scene's ratios are kept ----------------------------------------------------
+
+MEMBERS = ["light.lr_ceiling", "light.lr_floor", "light.lr_desk", "light.lr_shelf"]
+
+
+def pct(value):
+    return round(value * 255 / 100)
+
+
+def group_states(group_state="on", group_pct=40, members=None):
+    """A Hue room group: two of four members on (20 % and 60 %), the group showing their mean."""
+    members = members if members is not None else {"light.lr_ceiling": 20, "light.lr_desk": 60}
+    states = {"light.living_room": EntityState(group_state, {
+        "entity_id": MEMBERS, "is_hue_group": True, "hue_type": "room",
+        **({"brightness": pct(group_pct)} if group_state == "on" else {})})}
+    for member in MEMBERS:
+        if member in members:
+            states[member] = EntityState("on", {"brightness": pct(members[member])})
+        else:
+            states[member] = EntityState("off", {})
+    return states
+
+
+def test_turn_group_keeps_scene_ratios():
+    calls = event_to_calls(event("turn", view="light", value=50), MODEL, SETTINGS, states=group_states())
+    assert calls == [("light", "turn_on", {"entity_id": "light.lr_ceiling", "brightness_pct": 30}),
+                     ("light", "turn_on", {"entity_id": "light.lr_desk", "brightness_pct": 70})]
+    # The off members are never turned on.
+    assert not any(c[2]["entity_id"] in ("light.lr_floor", "light.lr_shelf") for c in calls)
+
+
+def test_turn_group_clamps_members():
+    up = event_to_calls(event("turn", view="light", value=90), MODEL, SETTINGS, states=group_states())
+    assert [c[2]["brightness_pct"] for c in up] == [70, 100]
+    down = event_to_calls(event("turn", view="light", value=10), MODEL, SETTINGS, states=group_states())
+    assert [c[2]["brightness_pct"] for c in down] == [1, 30]
+
+
+def test_turn_group_members_with_same_target_share_a_call():
+    states = group_states(group_pct=30, members={"light.lr_ceiling": 30, "light.lr_desk": 30})
+    assert event_to_calls(event("turn", view="light", value=45), MODEL, SETTINGS, states=states) == [
+        ("light", "turn_on", {"entity_id": ["light.lr_ceiling", "light.lr_desk"], "brightness_pct": 45})]
+
+
+def test_turn_group_off_turns_group_on():
+    states = group_states(group_state="off", members={})
+    assert event_to_calls(event("turn", view="light", value=50), MODEL, SETTINGS, states=states) == [
+        ("light", "turn_on", {"entity_id": "light.living_room", "brightness_pct": 50})]
+
+
+def test_turn_group_zero_turns_group_off():
+    assert event_to_calls(event("turn", view="light", value=0), MODEL, SETTINGS, states=group_states()) == [
+        ("light", "turn_off", {"entity_id": "light.living_room"})]
+
+
+def test_turn_single_light_unchanged():
+    states = {"light.living_room": EntityState("on", {"brightness": pct(20)})}
+    assert event_to_calls(event("turn", view="light", value=50), MODEL, SETTINGS, states=states) == [
+        ("light", "turn_on", {"entity_id": "light.living_room", "brightness_pct": 50})]

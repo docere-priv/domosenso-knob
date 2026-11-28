@@ -89,7 +89,47 @@ def _light(event: Mapping[str, Any], model: Mapping[str, Any], states) -> list[C
         return []
     if level == 0:
         return [("light", "turn_off", {"entity_id": lamp})]
+    group = _group_turn(states, lamp, level)
+    if group is not None:
+        return group
     return [("light", "turn_on", {"entity_id": lamp, "brightness_pct": level})]
+
+
+def _brightness_pct(state: EntityState | None) -> int | None:
+    raw = state.attributes.get("brightness") if state is not None else None
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    return max(0, min(100, round(raw / 255 * 100)))
+
+
+def _group_turn(states, lamp: str, level: int) -> list[Call] | None:
+    """A turn on a light group that is on (a Hue room group, `entity_id` lists its members): change
+    only the members that are on, by the same step, so a scene's ratios stay (light.turn_on on the
+    group would set every member, off ones too, to one level). The step is the knob's level minus
+    the group's brightness (Home Assistant's group brightness is the mean of its members that are
+    on); each target is kept within 1-100. An off member is never turned on. Members with the same
+    target share one call. None: not a group that is on, or nothing to step from (the caller turns
+    the light on at the level, as for a single light)."""
+    if states is None:
+        return None
+    group = states.get(lamp)
+    members = group.attributes.get("entity_id") if group is not None else None
+    if group is None or group.state != "on" or not isinstance(members, (list, tuple)):
+        return None
+    on = [(m, _brightness_pct(states.get(m))) for m in members
+          if isinstance(m, str) and m != lamp and states.get(m) is not None and states.get(m).state == "on"]
+    on = [(m, p) for m, p in on if p is not None]
+    if not on:
+        return None
+    current = _brightness_pct(group)
+    if current is None:
+        current = round(sum(p for _, p in on) / len(on))
+    delta = level - current
+    targets: dict[int, list[str]] = {}
+    for member, member_pct in on:
+        targets.setdefault(max(1, min(100, member_pct + delta)), []).append(member)
+    return [("light", "turn_on", {"entity_id": ids[0] if len(ids) == 1 else ids, "brightness_pct": target})
+            for target, ids in targets.items()]
 
 
 def _action(event: Mapping[str, Any], model: Mapping[str, Any], states) -> list[Call]:

@@ -74,7 +74,8 @@ screen on and off on its own, independent of these timers.
 After `wifi_off_after` the knob switches its Wi-Fi off (`wifi_off_after_min` in
 `knob_set_settings`). While it is off the knob's entities are unavailable in Home Assistant; that is
 normal, not an error, and the integration logs one info line per disconnect. On wake the knob
-reconnects within a few seconds and the integration's connect sequence sends the model, the
+reconnects when Home Assistant notices it again (usually seconds; Home Assistant backs off up to a
+minute) and the integration's connect sequence sends the model, the
 settings and the values again. The radar link cannot wake a knob whose Wi-Fi is off.
 
 ### Per-room settings, quick actions and the radar link

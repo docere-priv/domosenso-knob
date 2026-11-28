@@ -537,3 +537,26 @@ async def test_wifi_off_is_quiet_and_wake_resends_everything(setup, caplog):
     await go_online(setup)
     assert setup.knob.kinds() == ["set_model", "set_settings", "set_values"]
     assert setup.knob.last("set_settings")["dim_after_s"] == 30
+
+
+def test_strings_have_connecting():
+    from custom_components.domosenso_knob.const import STRINGS
+    assert (STRINGS["en"]["connecting"], STRINGS["de"]["connecting"], STRINGS["pl"]["connecting"]) == (
+        "Connecting…", "Verbinde…", "Łączenie…")
+
+
+async def test_two_wifi_off_cycles(setup, caplog):
+    import logging
+    hass = setup.hass
+    await go_online(setup)
+    await later(hass, 1)
+    caplog.clear()
+    caplog.set_level(logging.INFO)
+    for _ in range(2):
+        await go_offline(setup)
+        setup.knob.clear()
+        await go_online(setup)
+        assert setup.knob.kinds() == ["set_model", "set_settings", "set_values"]
+    ours = [r for r in caplog.records if r.name.startswith("custom_components.domosenso_knob")]
+    assert not [r for r in ours if r.levelno >= logging.WARNING]
+    assert len([r for r in ours if r.levelno == logging.INFO and "disconnected" in r.getMessage()]) == 2

@@ -1,0 +1,85 @@
+# Domosenso Knob
+
+A Home Assistant custom integration (`domosenso_knob`) that drives the Domosenso **knob**: a
+handheld round controller (Guition JC3636K718C, ESP32-S3, 1.8" round touch display, rotary
+encoder, LED ring) running fixed ESPHome firmware. The firmware knows kinds of view (overview,
+media, light, quick actions); this integration tells it which rooms, players, lights, scenes and
+quick actions the home has, and turns the knob's events into service calls. A new room needs no
+firmware build.
+
+The firmware is the `knob` component of the [Domosenso catalog](https://github.com/zerostorypoints/domosenso).
+The protocol between the two is specified there as SPEC-058.
+
+## Requirements
+
+- Home Assistant 2026.9 or newer (Python 3.14.2 or newer, as Home Assistant's own floor).
+- The ESPHome integration, with the knob adopted in it.
+- The knob running the Domosenso knob firmware from the catalog component `knob`, whose project
+  name is `domosenso.knob`. Firmware and integration pair by protocol version (v1 here); on a
+  mismatch the knob shows "update the integration".
+
+## Install
+
+With HACS: add `https://github.com/docere-priv/domosenso-knob` as a custom repository of type
+Integration, install **Domosenso Knob** and restart Home Assistant.
+
+By hand: copy `custom_components/domosenso_knob/` into your Home Assistant configuration's
+`custom_components/` directory and restart.
+
+## Set up
+
+1. Flash the knob with the firmware from the catalog component `knob` (see its README), and adopt
+   the node in **Settings > Devices & services > ESPHome**.
+2. Open the ESPHome device's options and enable **Allow the device to perform Home Assistant
+   actions**. The knob sends its input as events and receives its model through actions.
+3. Add the integration: **Settings > Devices & services > Add integration > Domosenso Knob**, and
+   pick the knob from the list of ESPHome devices of the project `domosenso.knob`.
+
+The integration then builds the model from your areas, media players, lights and scenes, and sends
+it to the knob whenever it changes.
+
+## Settings entities
+
+Each knob gets these entities on its device (entity category `config`):
+
+| entity | what | default |
+|---|---|---|
+| `number.<knob>_dim_after` | seconds without touch before the screen dims | 20 |
+| `number.<knob>_dim_level` | backlight level when dimmed, 1-50 % (mapped onto a visible range) | 10 |
+| `number.<knob>_active_brightness` | backlight level when active, 10-100 % | 40 |
+| `select.<knob>_start_view` | the view shown on waking: last used, overview or a room's view | last used |
+| `text.<knob>_quick_actions` | JSON list of quick actions (up to 255 characters) | empty |
+
+Volume moves 1 % and brightness 5 % per detent. A quick action is one of your own `automation`,
+`script`, `scene`, `button` or `input_button` entities; an automation is started with
+`automation.trigger` and keeps its conditions. The text entity's 255 characters hold a few
+actions; a larger store is planned with a settings card.
+
+## Where the rooms come from
+
+By default the rooms are your Home Assistant areas, in registry order, each with its first media
+player and its light group or first light. If the optional template sensor `sensor.knob_home_rooms`
+exists, the integration uses it instead: its attribute `rooms` lists the rooms in the order and with
+the media players you choose. The Domosenso catalog's `knob` component renders this sensor from a
+home's inputs; you can also define it yourself.
+
+## Protocol
+
+Protocol v1 is specified in the catalog as SPEC-058 ("The protocol, version 1"): four ESPHome
+actions down (`knob_set_model`, `knob_set_values`, `knob_set_settings`, `knob_set_screen`), one
+event up (`esphome.knob_input`). Limits: 16 carousel entries, 12 quick actions, 24 scenes and 8
+sources per area, 48 characters per label, a model of at most 32768 bytes.
+
+## Development
+
+```
+uv sync
+uv run pytest
+```
+
+`tools/knob_probe.py` is a development helper for probing a unit (for example the backlight duty
+sweep); the integration never sends its development modes.
+
+## Licence
+
+Apache License 2.0, the same as the Domosenso catalog. See [LICENSE](LICENSE).

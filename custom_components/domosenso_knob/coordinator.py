@@ -373,8 +373,9 @@ class KnobCoordinator:
     def _build_model(self) -> dict:
         self.store_view = resolve(self.store_data, self._entity_exists, self._gone_warned,
                                   lambda note: _LOGGER.warning("Knob settings: %s", note),
-                                  unavailable=self._entity_unavailable, # Until Home Assistant has started (EVENT_HOMEASSISTANT_STARTED), players may not
-                                  # have their state yet.
+                                  unavailable=self._entity_unavailable,
+                                  # Until Home Assistant has started (EVENT_HOMEASSISTANT_STARTED),
+                                  # players may not have their state yet.
                                   quiet_unavailable=self.hass.state is not CoreState.running)
         return build_model(self._snapshot(), self.settings, self._lang(), logged_cuts=self._logged_cuts)
 

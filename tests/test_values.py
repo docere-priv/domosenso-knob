@@ -4,9 +4,10 @@ from custom_components.domosenso_knob.model import EntityState, KnobSettings, bu
 from custom_components.domosenso_knob.values import build_values
 
 
-def values(home, area, view, **states):
+def values(home, area, view, room="living_room", **states):
+    """The values of `area`'s `view` on a knob in `room`."""
     snap = replace(home, states={**home.states, **{k: EntityState(*v) for k, v in states.items()}})
-    return build_values(snap, build_model(snap, KnobSettings(), "en"), area, view)
+    return build_values(snap, build_model(snap, KnobSettings(), "en", room=room), area, view)
 
 
 def test_values_media_playing(home):
@@ -52,7 +53,7 @@ def test_values_light_on(home):
 
 
 def test_values_light_off(home):
-    light = values(home, "office", "light")["light"]
+    light = values(home, "office", "light", room="office")["light"]
     assert light["on"] is False
     assert light["brightness"] == 0
 
@@ -96,7 +97,7 @@ def test_values_overview_sensors(home):
     snap = replace(home, rooms=rooms, states={**home.states,
         "sensor.t": EntityState("21.5", {}), "sensor.c": EntityState("700", {}),
         "sensor.a": EntityState("unavailable", {})})
-    v = build_values(snap, build_model(snap, KnobSettings(), "en"), "_home", "overview")
+    v = build_values(snap, build_model(snap, KnobSettings(), "en", room="living_room"), "_home", "overview")
     assert v["overview"]["temp"] == 21.5
     assert v["overview"]["co2"] == 700
     assert v["overview"]["aq"] is None
@@ -105,3 +106,15 @@ def test_values_overview_sensors(home):
 def test_values_overview_without_sensors(home):
     o = values(home, "_home", "overview")["overview"]
     assert (o["temp"], o["co2"], o["aq"]) == (None, None, None)
+
+
+def test_values_room_views_only_for_the_room(home):
+    # Media and Light are the knob's room's own: another area's media or light view shows nothing.
+    assert values(home, "bedroom", "media")["media"] == {"state": "unavailable"}
+    assert values(home, "office", "light")["light"] == {"on": False, "brightness": 0, "scene": None}
+
+
+def test_values_overview_names_home_rooms_player(home):
+    # The knob in the office (no player): the overview still names the living room's.
+    o = values(home, "_home", "overview", room="office")["overview"]
+    assert (o["player"], o["player_state"]) == ("Living room", "playing")

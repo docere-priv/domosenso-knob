@@ -7,19 +7,18 @@ from custom_components.domosenso_knob.model import EntityState, KnobSettings
 SETTINGS = KnobSettings()
 
 MODEL = {
-    "v": 1,
-    "carousel": [{"id": "_home", "label": "Apartment"},
-                 {"id": "living_room", "label": "Living room", "views": ["media", "light"]}],
-    "media": {"living_room": {"entity": "media_player.living_room_speaker", "sources": ["Streaming", "TV"]}},
-    "light": {"living_room": {"entity": "light.living_room",
-                              "scenes": [{"id": "scene.living_room_relax", "label": "Evening"}]}},
-    "actions": {
-        "_home": [{"id": "script.movie_night", "label": "Movie", "icon": None, "confirm": False},
+    "v": 2,
+    "room": {"id": "living_room", "label": "Living room", "climate": False},
+    "apps": ["shortcuts", "media", "light", "home"],
+    "media": {"entity": "media_player.living_room_speaker", "sources": ["Streaming", "TV"]},
+    "light": {"entity": "light.living_room", "scenes": [{"id": "scene.living_room_relax", "label": "Evening"}]},
+    # The room's quick actions, then the apartment's.
+    "shortcuts": [{"id": "input_button.lamp_cycle", "label": "Cycle", "icon": None, "confirm": False},
+                  {"id": "script.movie_night", "label": "Movie", "icon": None, "confirm": False},
                   {"id": "scene.all_off", "label": "All off", "icon": None, "confirm": True},
                   {"id": "button.doorbell_chime", "label": "Chime", "icon": None, "confirm": False},
                   {"id": "automation.evening_mode", "label": "Evening", "icon": None, "confirm": False}],
-        "living_room": [{"id": "input_button.lamp_cycle", "label": "Cycle", "icon": None, "confirm": False}],
-    },
+    "home": [{"id": "_home", "label": "Apartment"}],
 }
 
 
@@ -71,17 +70,30 @@ def test_tap_play_on_off_player_turns_it_on():
     assert event_to_calls(event("tap", target="next"), MODEL, SETTINGS, states=states) == []
 
 
-@pytest.mark.parametrize(("area", "target", "call", "extra"), [
-    ("_home", "script.movie_night", ("script", "turn_on"), {}),
-    ("_home", "scene.all_off", ("scene", "turn_on"), {}),
-    ("_home", "button.doorbell_chime", ("button", "press"), {}),
-    ("living_room", "input_button.lamp_cycle", ("input_button", "press"), {}),
+@pytest.mark.parametrize(("target", "call", "extra"), [
+    ("script.movie_night", ("script", "turn_on"), {}),
+    ("scene.all_off", ("scene", "turn_on"), {}),
+    ("button.doorbell_chime", ("button", "press"), {}),
+    ("input_button.lamp_cycle", ("input_button", "press"), {}),
     # The automation's own conditions still apply.
-    ("_home", "automation.evening_mode", ("automation", "trigger"), {"skip_condition": False}),
+    ("automation.evening_mode", ("automation", "trigger"), {"skip_condition": False}),
 ])
-def test_action_by_domain(area, target, call, extra):
-    assert event_to_calls(event("action", view="actions", target=target, area=area), MODEL, SETTINGS) == [
+def test_action_by_domain(target, call, extra):
+    assert event_to_calls(event("action", view="shortcuts", target=target), MODEL, SETTINGS) == [
         (*call, {"entity_id": target, **extra})]
+
+
+@pytest.mark.parametrize("area", ["_home", "_media", "kitchen"])
+def test_events_outside_the_room_call_nothing(area):
+    # Every call is the room's: v1's Media pseudo-area and other areas are refused.
+    assert event_to_calls(event("action", view="shortcuts", target="script.movie_night", area=area),
+                          MODEL, SETTINGS) == []
+    assert event_to_calls(event("turn", value=40, area=area), MODEL, SETTINGS) == []
+
+
+def test_model_without_room_calls_nothing():
+    no_room = {"v": 2, "room": None, "apps": ["home"], "home": [{"id": "_home", "label": "Apartment"}]}
+    assert event_to_calls(event("turn", value=40), no_room, SETTINGS) == []
 
 
 def test_action_unknown_entity_calls_nothing():

@@ -32,6 +32,7 @@ from pathlib import Path
 from aioesphomeapi import APIClient, HomeassistantServiceCall, LogLevel
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from custom_components.domosenso_knob.const import PROTOCOL_VERSION  # noqa: E402
 from custom_components.domosenso_knob.dispatch import event_to_calls  # noqa: E402
 from custom_components.domosenso_knob.model import (  # noqa: E402
     EntityState, KnobSettings, QuickAction, build_model, snapshot_from_dict)
@@ -86,7 +87,7 @@ class Probe:
         self.states: dict[str, EntityState] = dict(self.snapshot.states)
         self.settings = KnobSettings(dim_after_s=args.dim_after, dim_level=args.dim_level,
                                      start_view=args.start_view, actions=ACTIONS)
-        self.model = build_model(self.snapshot, self.settings, args.lang)
+        self.model = build_model(self.snapshot, self.settings, args.lang, room=args.room or None)
         self.focus = ("_home", "overview")
         self.client: APIClient | None = None
         self.services: dict[str, object] = {}
@@ -128,7 +129,7 @@ class Probe:
     async def send_all(self) -> None:
         await self.call("knob_set_model", "model", self.model)
         await self.call("knob_set_settings", "settings", {
-            "v": 1, "dim_after_s": self.settings.dim_after_s, "dim_level": self.settings.dim_level,
+            "v": PROTOCOL_VERSION, "dim_after_s": self.settings.dim_after_s, "dim_level": self.settings.dim_level,
             "active_level": self.settings.active_level, "start_view": self.settings.start_view,
             "volume_step": self.settings.volume_step, "brightness_step": self.settings.brightness_step})
         await self.push_values(0)
@@ -248,7 +249,8 @@ def main() -> None:
     parser.add_argument("--host", required=True, help="the knob, e.g. knob-sofa.local")
     parser.add_argument("--secrets", required=True, help="the ESPHome secrets.yaml with api_encryption_key")
     parser.add_argument("--lang", default="en", choices=["en", "de", "pl"])
-    parser.add_argument("--start-view", default="last", help="last | _home | <area>/<view>")
+    parser.add_argument("--start-view", default="last", help="last | launcher | app:<shortcuts|media|light|room|home>")
+    parser.add_argument("--room", default="living_room", help="the knob's room in the demo home ('' for none)")
     parser.add_argument("--dim-after", type=int, default=20)
     parser.add_argument("--dim-level", type=int, default=5)
     parser.add_argument("--screen", choices=["on", "dim", "off"], help="send knob_set_screen once connected")

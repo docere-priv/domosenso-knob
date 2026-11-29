@@ -7,9 +7,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from .const import AIR_FALLING, AIR_LIMIT, COMFORT_LIMIT, HOME_ID, MEDIA_ID
-from .model import (
-    GONE, EntityState, Snapshot, area_name, climate_sensors, comfort_room, resolve_media_area)
+from .const import AIR_FALLING, AIR_LIMIT, COMFORT_LIMIT, HOME_ID, LAUNCHER_VIEW
+from .model import GONE, EntityState, Snapshot, area_parts, climate_sensors, comfort_room
 
 
 def _percent(value: float) -> int:
@@ -58,8 +57,8 @@ def _latest_scene(snapshot: Snapshot, scenes: list[dict]) -> str | None:
     return best[1] if best else None
 
 
-def _light(snapshot: Snapshot, model: dict, area: str) -> dict:
-    entry = model["light"].get(area, {})
+def _light(snapshot: Snapshot, entry: dict | None) -> dict:
+    entry = entry or {}
     state = snapshot.states.get(entry.get("entity", ""))
     on = state is not None and state.state == "on"
     brightness = 0
@@ -79,12 +78,27 @@ def _reading(snapshot: Snapshot, section: str, key: str) -> int | float | None:
     return None
 
 
+def _room_id(model: dict) -> str | None:
+    return (model.get("room") or {}).get("id")
+
+
+def _parts(snapshot: Snapshot, model: dict, area: str) -> tuple[str | None, dict | None, bool]:
+    """(player, light entry, climate) of an area: the knob's room as its model has them, another
+    room as model.area_parts finds them (Home summarises it; the model carries only its label)."""
+    if area == _room_id(model):
+        return ((model.get("media") or {}).get("entity"), model.get("light"), bool(model["room"]["climate"]))
+    parts = area_parts(snapshot, area)
+    return (parts["player"], {"entity": parts["light"], "scenes": []} if parts["light"] else None,
+            parts["climate"])
+
+
 def _overview_player(snapshot: Snapshot, model: dict) -> tuple[str, str, str | None] | None:
-    """(room label, state, title) of the first playing player of the model, else of the first.
-    The player is named by its room (the carousel's label): an entity's own name ("virtual audio")
-    can mean nothing to the person holding the knob. The title only while playing or paused."""
-    rooms = [(area["label"], entry["entity"]) for area in model["carousel"]
-             if (entry := model["media"].get(area["id"]))]
+    """(room label, state, title) of the first playing player, else of the first: the knob's room
+    first, then Home's rooms. The player is named by its room: an entity's own name ("virtual
+    audio") can mean nothing to the person holding the knob. The title only while playing or
+    paused."""
+    areas = ([model["room"]] if model.get("room") else []) + [e for e in model.get("home", ()) if e["id"] != HOME_ID]
+    rooms = [(area["label"], player) for area in areas if (player := _parts(snapshot, model, area["id"])[0])]
     states = [(label, snapshot.states[p]) for label, p in rooms if p in snapshot.states]
     pick = next((s for s in states if s[1].state == "playing"), states[0] if states else None)
     if pick is None:
@@ -154,11 +168,12 @@ def _climate(snapshot: Snapshot, area: str) -> dict:
 
 
 def _summary(snapshot: Snapshot, model: dict, area: str) -> dict:
-    """A room tile's discreet summary: only what the room has. Temperature, humidity, the room's
-    level and its air level from its Climate & air readings (when the lens shows it), its player's
-    state (the title while playing or paused) and its light."""
+    """A room's discreet summary: only what the room has. Temperature, humidity, the room's level
+    and its air level from its Climate & air readings, its player's state (the title while playing
+    or paused) and its light."""
     out: dict[str, Any] = {}
-    if any(r["id"] == area for r in model.get("climate_rooms", ())):
+    player, light, climate_on = _parts(snapshot, model, area)
+    if climate_on:
         climate = _climate(snapshot, area)
         if isinstance(climate.get("temp"), (int, float)):
             temp = round(float(climate["temp"]), 1)
@@ -169,30 +184,25 @@ def _summary(snapshot: Snapshot, model: dict, area: str) -> dict:
             out["level"] = climate["level"]
         if climate["air_level"]:
             out["air_level"] = climate["air_level"]
-    if area in model.get("media", {}):
-        full = _media(snapshot, model["media"][area]["entity"])
+    if player:
+        full = _media(snapshot, player)
         out["media"] = {"state": full["state"]}
         if full["state"] in ("playing", "paused") and full.get("title"):
             out["media"]["title"] = full["title"]
-    if area in model.get("light", {}):
-        lamp = _light(snapshot, model, area)
+    if light:
+        lamp = _light(snapshot, light)
         out["light"] = {"on": lamp["on"], **({"brightness": lamp["brightness"]} if lamp["on"] else {})}
     return out
 
 
-def _area_label(snapshot: Snapshot, model: dict, area: str) -> str:
-    for entry in model.get("carousel", ()):
-        if entry["id"] == area:
-            return entry["label"]
-    return area_name(snapshot, area, model.get("lang", "en"))
-
-
-def build_values(snapshot: Snapshot, model: dict, area: str, view: str, *, media_last: str | None = None) -> dict:
+def build_values(snapshot: Snapshot, model: dict, area: str, view: str) -> dict:
     """The values of one view: only the keys it needs, plus `overview` for the home entry.
 
-    `media_last`: the last area the knob used for media, for the pseudo-area `_media`
-    (model.resolve_media_area); its values add `media.area_label`."""
+    The room's `launcher` bundles its summary (the launcher's centre) with its player's and its
+    light's values (the ring's live states), the parts it has. `media` and `light` are the room's
+    own; `carousel` (a summary) and `climate` serve any area, Home's rooms included."""
     out: dict[str, Any] = {"area": area, "view": view}
+    room = _room_id(model)
     if area == HOME_ID:
         player = _overview_player(snapshot, model)
         out["overview"] = {
@@ -208,19 +218,19 @@ def build_values(snapshot: Snapshot, model: dict, area: str, view: str, *, media
         }
         if player and player[2]:
             out["overview"]["title"] = player[2]
-    elif view == "media" and area == MEDIA_ID:
-        resolved = resolve_media_area(model, snapshot.states, media_last)
-        out["media"] = _media(snapshot, model["media"][resolved]["entity"] if resolved else None)
-        if resolved:
-            # The area it stands for: the knob finds model.media[area].sources (the input wheel) by it.
-            out["media"]["area"] = resolved
-            out["media"]["area_label"] = _area_label(snapshot, model, resolved)
+    elif view == LAUNCHER_VIEW and area == room:
+        out["summary"] = _summary(snapshot, model, area)
+        if "media" in model:
+            out["media"] = _media(snapshot, model["media"]["entity"])
+        if "light" in model:
+            out["light"] = _light(snapshot, model["light"])
     elif view == "media":
-        out["media"] = _media(snapshot, model["media"].get(area, {}).get("entity"))
+        # Media follows the room's own player only.
+        out["media"] = _media(snapshot, model["media"]["entity"] if area == room and "media" in model else None)
     elif view == "climate":
         out["climate"] = _climate(snapshot, area)
     elif view == "carousel":
         out["summary"] = _summary(snapshot, model, area)
     elif view == "light":
-        out["light"] = _light(snapshot, model, area)
+        out["light"] = _light(snapshot, model.get("light") if area == room else None)
     return out

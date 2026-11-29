@@ -122,4 +122,4 @@ async def test_gone_quick_action_and_radar_are_warned_once(hass, caplog):
     for entity in ("script.lounge_film", "script.night", "binary_sensor.hall_presence"):
         assert sum(entity in w for w in warnings) == 1, entity
     # No dead button: the model leaves the gone actions out.
-    assert all(not a for a in coordinator.model["actions"].values())
+    assert "shortcuts" not in coordinator.model

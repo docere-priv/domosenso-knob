@@ -1,4 +1,4 @@
-"""Select setting: the start view after a wake (last used, the overview, or an area's view)."""
+"""Select setting: the start view after a wake (last used, the launcher, or one of the room's apps)."""
 from __future__ import annotations
 
 from homeassistant.components.select import SelectEntity
@@ -23,7 +23,7 @@ class KnobStartView(KnobSettingEntity, SelectEntity):
     def options(self) -> list[str]:
         options = self.coordinator.start_view_options()
         current = self.coordinator.settings.start_view
-        # A chosen view whose area left the model stays listed, so the state stays valid.
+        # A chosen app the room no longer has stays listed, so the state stays valid.
         return options if current in options else [*options, current]
 
     @property

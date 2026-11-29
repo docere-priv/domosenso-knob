@@ -44,7 +44,7 @@
         "name": "Widok startowy",
         "state": {
           "last": "Ostatnio używany",
-          "_home": "Przegląd"
+          "launcher": "Menu startowe"
         }
       }
     }

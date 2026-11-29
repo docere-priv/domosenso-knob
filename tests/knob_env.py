@@ -1,5 +1,5 @@
 """The test home every integration test starts from: an ESPHome knob device with one entity of its
-own, a lounge with a speaker and a light, the knob's ESPHome actions mocked. Invented names only."""
+own, in a lounge with a speaker and a light, the knob's ESPHome actions mocked. Invented names only."""
 import json
 from datetime import timedelta
 
@@ -45,9 +45,10 @@ class Ctx:
     pass
 
 
-async def make_setup(hass: HomeAssistant, *, options: dict | None = None, before=None) -> Ctx:
+async def make_setup(hass: HomeAssistant, *, options: dict | None = None, before=None, in_lounge: bool = True) -> Ctx:
     """The test home, set up. `options`: the knob entry's options; `before(hass, entry, device)`:
-    runs after the entry is added and before it is set up."""
+    runs after the entry is added and before it is set up; `in_lounge`: the knob's device is in the
+    lounge (its room), else in no area."""
     # The integration depends on esphome and frontend; their setup is not under test.
     hass.config.components.update({"esphome", "frontend"})
     esphome_entry = MockConfigEntry(domain="esphome", data={"device_name": "knob-one", "host": "10.0.0.9"},
@@ -62,6 +63,8 @@ async def make_setup(hass: HomeAssistant, *, options: dict | None = None, before
     hass.states.async_set(battery.entity_id, "unavailable")
 
     lounge = ar.async_get(hass).async_create("Lounge")
+    if in_lounge:
+        device = dr.async_get(hass).async_update_device(device.id, area_id=lounge.id)
     ents = er.async_get(hass)
     for domain, object_id in (("media_player", "lounge_speaker"), ("light", "lounge")):
         entry = ents.async_get_or_create(domain, "demo", object_id, suggested_object_id=object_id)

@@ -2,12 +2,14 @@
 
 Pure Python: nothing here imports Home Assistant. The coordinator makes the calls.
 
-The event data is `{knob, area, view, kind, target, value}`:
+The event data is `{knob, area, view, kind, target, value}`; `area` is the knob's room for every
+call (protocol v2: media, light and shortcuts are the room's own), so an event of another area,
+`_home` or v1's `_media` calls nothing.
 - `turn`: `value` is the absolute 0-100 after the knob's local step (views media and light);
 - `tap`: `target` is play | next | prev | enter;
 - `hold`, `swipe`: local navigation, no call;
 - `focus`: the new area and view, no call (the coordinator pushes values for it);
-- `action`: `target` is an entity id, a scene id or "source:<name>".
+- `action`: `target` is a shortcut's entity id, a scene id or "source:<name>".
 """
 from __future__ import annotations
 
@@ -15,8 +17,7 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-from .const import MEDIA_ID
-from .model import GONE, EntityState, KnobSettings, resolve_media_area
+from .model import GONE, EntityState, KnobSettings
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -56,7 +57,7 @@ def _state(states: Mapping[str, EntityState] | None, entity: str) -> str | None:
 
 
 def _media(event: Mapping[str, Any], model: Mapping[str, Any], states) -> list[Call]:
-    entry = model.get("media", {}).get(event.get("area"))
+    entry = model.get("media")
     if not entry:
         return []
     player = entry["entity"]
@@ -78,7 +79,7 @@ def _media(event: Mapping[str, Any], model: Mapping[str, Any], states) -> list[C
 
 
 def _light(event: Mapping[str, Any], model: Mapping[str, Any], states) -> list[Call]:
-    entry = model.get("light", {}).get(event.get("area"))
+    entry = model.get("light")
     if not entry or event.get("kind") != "turn":
         return []
     lamp = entry["entity"]
@@ -133,18 +134,18 @@ def _group_turn(states, lamp: str, level: int) -> list[Call] | None:
 
 
 def _action(event: Mapping[str, Any], model: Mapping[str, Any], states) -> list[Call]:
-    area, target = event.get("area"), event.get("target")
+    target = event.get("target")
     if not isinstance(target, str) or not target:
         return []
     if target.startswith(SOURCE_PREFIX):
-        entry = model.get("media", {}).get(area)
+        entry = model.get("media")
         source = target[len(SOURCE_PREFIX):]
         if not entry or source not in entry.get("sources", ()) or _state(states, entry["entity"]) in GONE:
             return []
         return [("media_player", "select_source", {"entity_id": entry["entity"], "source": source})]
-    # Only what the model offered: a scene of the area's light, or a quick action of any list.
-    offered = {s["id"] for s in model.get("light", {}).get(area, {}).get("scenes", ())}
-    offered.update(a["id"] for actions in model.get("actions", {}).values() for a in actions)
+    # Only what the model offered: a scene of the room's light, or a shortcut.
+    offered = {s["id"] for s in (model.get("light") or {}).get("scenes", ())}
+    offered.update(a["id"] for a in model.get("shortcuts", ()))
     domain = target.split(".", 1)[0]
     if target not in offered or domain not in _ACTION_SERVICES:
         _LOGGER.debug("Knob action %r is not offered by the model; nothing called", target)
@@ -154,20 +155,16 @@ def _action(event: Mapping[str, Any], model: Mapping[str, Any], states) -> list[
 
 
 def event_to_calls(event: Mapping[str, Any], model: Mapping[str, Any], settings: KnobSettings, *,
-                   states: Mapping[str, EntityState] | None = None, media_last: str | None = None) -> list[Call]:
+                   states: Mapping[str, EntityState] | None = None) -> list[Call]:
     """The (domain, service, data) calls a knob event means; [] for local navigation.
 
     `states` (entity id -> state), when given, keeps calls away from a player or light that is
     unavailable (and volume turns away from a player that is off). `settings` is part of the
-    interface for later views; the prototype's mapping does not depend on it. `media_last`: the
-    last area the knob used for media, for the pseudo-area `_media`.
+    interface for later views; the prototype's mapping does not depend on it.
     """
-    if event.get("area") == MEDIA_ID:
-        # The Media mode: the same area its values show (values.build_values).
-        resolved = resolve_media_area(model, states or {}, media_last)
-        if resolved is None:
-            return []
-        event = {**event, "area": resolved}
+    room = (model.get("room") or {}).get("id")
+    if room is None or event.get("area") != room:
+        return []
     kind, view = event.get("kind"), event.get("view")
     if kind == "action":
         return _action(event, model, states)

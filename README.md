@@ -2,10 +2,12 @@
 
 A Home Assistant custom integration (`domosenso_knob`) that drives the Domosenso **knob**: a
 handheld round controller (Guition JC3636K718C, ESP32-S3, 1.8" round touch display, a detent knob,
-an LED ring, haptics) running fixed ESPHome firmware. The firmware knows kinds of view (the
-overview, Media, Light, Climate & air, a menu, a wheel, quick actions); this integration tells it
-which rooms, players, lights, scenes, sensors and quick actions the home has, and turns the knob's
-events into service calls. A new room needs no firmware build.
+an LED ring, haptics) running fixed ESPHome firmware. The knob is a remote for the room its Home
+Assistant device is assigned to: a launcher with that room's apps (Shortcuts, Media, Light, Room,
+and Home for the apartment and the other rooms). This integration tells the firmware what the room
+has (its player, light, scenes, sensors and quick actions) and what Home summarises, and turns the
+knob's events into service calls. A new room needs no firmware build; a knob in no area shows Home
+only and asks to be assigned to an area.
 
 The firmware is the `knob` component of the [Domosenso catalog](https://github.com/zerostorypoints/domosenso)
 ([its README](https://github.com/zerostorypoints/domosenso/blob/main/components/knob/README.md):
@@ -22,6 +24,7 @@ the board, the first flash, using the knob). The protocol between the two is spe
   | domosenso_knob | protocol | knob (catalog component) |
   |---|---|---|
   | 0.1.0 | v1 | 0.1.0 |
+  | unreleased | v2 (the knob's room) | unreleased |
 
   On a mismatch the knob shows "Update the integration".
 
@@ -65,7 +68,7 @@ after the device, so a knob in an area may get the area's name in front):
 | `number.<knob>_active_brightness` | backlight level when in use (translation key `active_level`) | 10-100 % | 40 |
 | `number.<knob>_volume_step` | volume change per detent | 1-20 % | 1 |
 | `number.<knob>_brightness_step` | brightness change per detent | 1-25 % | 5 |
-| `select.<knob>_start_view` | the screen after a wake: `last` (last used), `_home` (overview), `mode:rooms`, `mode:climate`, `mode:media`, `mode:lights`, or a room's view `<area>/<view>` | | `last` |
+| `select.<knob>_start_view` | the screen after a wake: `last` (last used), `launcher`, or an app the room has: `app:shortcuts`, `app:media`, `app:light`, `app:room` (when the room has Climate & air readings), `app:home`. A v1 value (`_home`, `mode:*`, `<area>/<view>`) reads as `last` | | `last` |
 
 The screen has three states: active, dimmed after `dim_after`, off after `off_after` (the knob sends
 `off_after_s` in `knob_set_settings`, an additive key of protocol v1). The radar link switches the
@@ -89,9 +92,10 @@ per Home Assistant area plus the apartment's quick actions and the radar link:
  "home_actions": [], "radar": {"enabled": false, "entity_id": null}}
 ```
 
-- `views` decides what the knob offers in the room **and whether the room is in the menu's modes**:
-  without `media` it is not in Media, without `light` not in Lights, without `climate` not in
-  Climate & air; an area with no view is hidden.
+- `views` decides what the knob offers of the room: without `media` the room has no Media app,
+  without `light` no Light app, without `climate` no Room app; Home's summary of the room shows
+  the same parts. An area with no view, or not visible, is left out of Home (the knob's own room
+  stays its room).
 - `media_player: null` is the default player (the rooms sensor's, else the area's); `scenes: null`
   (or an empty list) is all the area's scenes in the default order, up to 24. A chosen player that
   Home Assistant no longer has falls back to the default; a favourite scene that is gone is left
@@ -174,28 +178,35 @@ without helpers they are null and the knob shows no colours.
 | runs a quick action | `action` `<entity id>` | `automation.trigger`, `script.turn_on`, `scene.turn_on`, `button.press`, `input_button.press` |
 | moves to a room or a view | `focus` | none; the integration pushes that view's values |
 
-The Media mode stands for the room whose player plays, else the last one the knob used for media,
-else the first; it stays on the room it shows while that room plays. The last media room is kept
-in memory only, so a restart of Home Assistant or a reload forgets it.
+Every call is the knob's room's: Media is the room's own player (the area's `media_player`
+setting, else its default), even while another room plays; an event for another area calls
+nothing. Shortcuts are the room's quick actions, then the apartment's.
 
-## Protocol v1
+## Protocol v2
 
-Specified in the catalog as [SPEC-059](https://github.com/zerostorypoints/domosenso/blob/main/.ai/specs/SPEC-059-2026-11-28-knob.md)
-("The protocol, version 1"): four ESPHome actions down (`knob_set_model`, `knob_set_values`,
-`knob_set_settings`, `knob_set_screen`), one event up (`esphome.knob_input` with
-`{knob, area, view, kind, target, value}`). Within v1 keys are only added; the knob ignores what
-it does not know.
+Protocol v1 is specified in the catalog as
+[SPEC-059](https://github.com/zerostorypoints/domosenso/blob/main/.ai/specs/SPEC-059-2026-11-28-knob.md);
+v2 keeps its transport and changes the model to the knob's room: four ESPHome actions down
+(`knob_set_model`, `knob_set_values`, `knob_set_settings`, `knob_set_screen`), one event up
+(`esphome.knob_input` with
+`{knob, area, view, kind, target, value}`). The model is
+`{v: 2, lang, strings, room: {id, label, climate} | null, apps, media?, light?, shortcuts?, home}`:
+`apps` in the launcher's order (`shortcuts`, `media`, `light`, `home`), only those with something
+behind them; `home` the overview (`_home`) then the other rooms with something to summarise. The
+room's `launcher` values bundle its summary with its player's and light's values; `carousel`
+values are a room's summary, `_home` the overview.
 
-Limits: 16 carousel entries, 16 climate rooms, 16 light rooms, 12 quick actions per list, 24 scenes
-and 8 sources per area, 48 characters per label (a source name travels whole, for
-`select_source`; the knob cuts it for display), a model of at most 32768 bytes as sent. Above 24576
-bytes the integration warns; above 32768 it cuts scenes per area, then sources, until the model
-fits, and logs the cut once. Values are sent only when they differ from the last ones the knob got.
+Limits: 12 shortcuts per list (24 in all), 16 Home entries, 24 scenes and 8 sources, 48
+characters per label (a source name travels whole, for `select_source`; the knob cuts it for
+display), a model of at most 32768 bytes as sent. Above 24576 bytes the integration warns; above
+32768 it cuts scenes, then sources, until the model fits, and logs the cut once. Values are sent
+only when they differ from the last ones the knob got.
 
 ## Troubleshooting
 
-- **"Waiting for Home Assistant"** on the knob: the integration is not added for this knob, or no
-  area has a player, a light or a climate sensor (or every area's views are off).
+- **"Waiting for Home Assistant"** on the knob: the integration is not added for this knob.
+- **"Assign the knob to an area in Home Assistant"**: the knob's device has no area; set one on
+  the device page and the knob rebuilds for that room.
 - **"Update the integration"**: install the release that pairs with the knob's firmware (table
   above).
 - **A turn in Media moves the wrong player**: the area holds several players, or the player has no

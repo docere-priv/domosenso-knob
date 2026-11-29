@@ -1,20 +1,21 @@
-"""The protocol every piece of the knob uses (protocol version 1).
+"""The protocol every piece of the knob uses (protocol version 2: the knob's own room).
 
 Pure Python: nothing here imports Home Assistant.
 """
 
 DOMAIN = "domosenso_knob"
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 
 # What the firmware can draw. The integration cuts longer lists and labels and logs it.
-MAX_CAROUSEL = 16
+# Shortcuts: the room's quick actions, then the apartment's, each list cut to MAX_ACTIONS.
 MAX_ACTIONS = 12
+MAX_SHORTCUTS = 24
+# Home: the overview, then the other rooms.
+MAX_HOME = 16
 MAX_SCENES = 24
 MAX_SOURCES = 8
 MAX_LABEL = 48
-MAX_CLIMATE_ROOMS = 16
-MAX_LIGHT_ROOMS = 16
 # The model the knob takes, in bytes of its JSON text as sent: above MAX_MODEL_BYTES the firmware
 # refuses it, so the integration cuts scenes, then sources, until it fits; above MODEL_WARN_BYTES it
 # warns.
@@ -28,14 +29,13 @@ ACTION_SET_VALUES = "knob_set_values"    # variable: values (JSON)
 ACTION_SET_SETTINGS = "knob_set_settings"  # variable: settings (JSON)
 ACTION_SET_SCREEN = "knob_set_screen"    # variable: mode ("on" | "dim" | "off")
 
-# The carousel entry that shows the whole apartment.
+# Home's entry that shows the whole apartment.
 HOME_ID = "_home"
-# The pseudo-area of the Media mode: the area whose player plays, else the last used, else the first.
-MEDIA_ID = "_media"
 
-# The menu's modes, in the menu's order; the model lists those with something in them.
-MODES = ("rooms", "climate", "media", "lights")
-# A room's views, in the order the knob shows them.
+# The launcher's apps, in the ring's order; the model lists those with something behind them. The
+# Room app (the launcher's centre) is not a ring entry: the model says it by `room.climate`.
+APPS = ("shortcuts", "media", "light", "home")
+# A room's parts the per-area `views` setting can hide, in the order the knob shows them.
 VIEWS = ("media", "light", "climate")
 # A Climate & air screen's readings: the values key -> the home inputs' (section, key).
 CLIMATE_READINGS = {"temp": ("climate", "temperature"), "humidity": ("climate", "humidity"),
@@ -60,7 +60,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "inputs": "Input", "playing": "Playing", "paused": "Paused", "idle": "Idle",
         "off": "Off", "on": "On", "unavailable": "Unavailable", "offline": "Offline",
         "confirm": "Confirm", "standby": "Standby", "buffering": "Buffering", "connecting": "Connecting…",
-        "menu_rooms": "Rooms", "menu_climate": "Climate & air", "menu_media": "Media", "menu_lights": "Lights",
+        "app_shortcuts": "Shortcuts", "app_media": "Media", "app_light": "Light", "app_room": "Room",
+        "app_home": "Home", "no_area": "Assign the knob to an area in Home Assistant",
         "wheel_hint": "turn to choose · tap to select", "level_good": "Good", "level_fair": "Fair",
         "level_poor": "Poor", "state_playing": "Playing", "state_paused": "Paused", "state_idle": "Idle",
         "state_off": "Off", "humidity": "humidity", "air": "Air", "outside": "outside",
@@ -72,7 +73,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "inputs": "Eingang", "playing": "Wiedergabe", "paused": "Pausiert", "idle": "Bereit",
         "off": "Aus", "on": "An", "unavailable": "Nicht verfügbar", "offline": "Offline",
         "confirm": "Bestätigen", "standby": "Standby", "buffering": "Puffern", "connecting": "Verbinde…",
-        "menu_rooms": "Räume", "menu_climate": "Klima & Luft", "menu_media": "Medien", "menu_lights": "Licht",
+        "app_shortcuts": "Kurzbefehle", "app_media": "Medien", "app_light": "Licht", "app_room": "Raum",
+        "app_home": "Wohnung", "no_area": "Den Knopf in Home Assistant einem Bereich zuweisen",
         "wheel_hint": "drehen zum Wählen · tippen zum Übernehmen", "level_good": "Gut", "level_fair": "Mäßig",
         "level_poor": "Schlecht", "state_playing": "Wiedergabe", "state_paused": "Pausiert", "state_idle": "Bereit",
         "state_off": "Aus", "humidity": "Luftfeuchte", "air": "Luft", "outside": "draußen",
@@ -83,8 +85,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "inputs": "Wejście", "playing": "Odtwarzanie", "paused": "Wstrzymano", "idle": "Gotowy",
         "off": "Wył.", "on": "Wł.", "unavailable": "Niedostępny", "offline": "Offline",
         "confirm": "Potwierdź", "standby": "Czuwanie", "buffering": "Buforowanie", "connecting": "Łączenie…",
-        "menu_rooms": "Pokoje", "menu_climate": "Klimat i powietrze", "menu_media": "Multimedia",
-        "menu_lights": "Światła", "wheel_hint": "obróć, aby wybrać · dotknij, aby zatwierdzić",
+        "app_shortcuts": "Skróty", "app_media": "Multimedia", "app_light": "Światło", "app_room": "Pokój",
+        "app_home": "Mieszkanie", "no_area": "Przypisz knob do obszaru w Home Assistant",
+        "wheel_hint": "obróć, aby wybrać · dotknij, aby zatwierdzić",
         "level_good": "Dobre", "level_fair": "Średnie", "level_poor": "Złe", "state_playing": "Odtwarzanie",
         "state_paused": "Wstrzymano", "state_idle": "Gotowy", "state_off": "Wył.",
         "humidity": "wilgotność", "air": "Powietrze", "outside": "na zewnątrz",
@@ -113,11 +116,15 @@ OPT_ACTIONS = "actions"
 PROJECT_MANUFACTURER = "domosenso"
 PROJECT_MODEL = "knob"
 
-# The start view options besides `<area>/<view>`, and the view sent with the overview.
+# The start view after a wake: the last used, the launcher, or an app (`app:room` is the launcher's
+# centre). Any other stored value (v1's `_home`, `mode:*`, `<area>/<view>`) reads as START_LAST.
 START_LAST = "last"
-# A start view that opens one of the menu's modes.
-START_MODES = tuple(f"mode:{m}" for m in MODES)
+START_LAUNCHER = "launcher"
+START_APPS = tuple(f"app:{a}" for a in ("shortcuts", "media", "light", "room", "home"))
+START_VIEWS = (START_LAST, START_LAUNCHER, *START_APPS)
+# The view sent with the overview, and the room's launcher view.
 HOME_VIEW = "overview"
+LAUNCHER_VIEW = "launcher"
 
 # The frontend system data key of Pocket's home store (catalog, components/pocket).
 POCKET_STORE_KEY = "domosenso-pocket-home"

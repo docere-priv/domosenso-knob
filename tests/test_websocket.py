@@ -100,7 +100,7 @@ async def test_ws_update_resends_settings_and_model(setup, hass_ws_client):
     assert msg["success"], msg
     assert msg["result"]["settings"]["home_actions"] == [{**actions[0], "confirm": False}]
     assert setup.knob.kinds()[:2] == ["set_model", "set_settings"]
-    assert setup.knob.last("set_model")["actions"]["_home"] == [
+    assert setup.knob.last("set_model")["shortcuts"] == [
         {"id": "script.film_night", "label": "Film", "icon": "mdi:movie", "confirm": False}]
     # A room's own action goes to that room's list.
     setup.knob.clear()
@@ -108,7 +108,8 @@ async def test_ws_update_resends_settings_and_model(setup, hass_ws_client):
                    patch={"areas": {setup.lounge.id: {"actions": [{"entity_id": "script.film_night",
                                                                    "label": "Film here"}]}}})
     assert msg["success"], msg
-    assert setup.knob.last("set_model")["actions"][setup.lounge.id][0]["label"] == "Film here"
+    # The room's first, then the apartment's.
+    assert [s["label"] for s in setup.knob.last("set_model")["shortcuts"]] == ["Film here", "Film"]
     # A change that leaves the model as it is: settings only.
     setup.knob.clear()
     msg = await ws(client, type="domosenso_knob/settings/update", entry_id=setup.entry.entry_id,
@@ -133,7 +134,7 @@ async def test_settings_update_while_offline_resent_on_connect(setup, hass_ws_cl
     assert setup.knob.calls == []
     await go_online(setup)
     assert setup.knob.kinds() == ["set_model", "set_settings", "set_values"]
-    assert [a["id"] for a in setup.knob.last("set_model")["actions"]["_home"]] == ["script.lights_out"]
+    assert [a["id"] for a in setup.knob.last("set_model")["shortcuts"]] == ["script.lights_out"]
 
 
 async def test_migrates_text_quick_actions_into_store(hass, hass_storage):
@@ -154,7 +155,7 @@ async def test_migrates_text_quick_actions_into_store(hass, hass_storage):
     await hass.async_block_till_done()
     assert len(ctx.entry.runtime_data.store_data["home_actions"]) == 1
     await go_online(ctx)
-    assert ctx.knob.last("set_model")["actions"]["_home"][0]["id"] == "automation.x"
+    assert ctx.knob.last("set_model")["shortcuts"][0]["id"] == "automation.x"
 
 
 async def test_migration_drops_only_bad_actions(hass, caplog):

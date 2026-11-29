@@ -31,8 +31,10 @@ async def test_connect_sends_model_settings_values(setup):
     await go_online(setup)
     assert setup.knob.kinds() == ["set_model", "set_settings", "set_values"]
     model, settings, values = (c[1] for c in setup.knob.calls)
-    assert [c["id"] for c in model["carousel"]] == ["_home", setup.lounge.id]
-    assert model["media"][setup.lounge.id]["entity"] == SPEAKER
+    assert model["v"] == 2 and model["room"] == {"id": setup.lounge.id, "label": "Lounge", "climate": False}
+    assert model["apps"] == ["media", "light", "home"]
+    assert model["home"] == [{"id": "_home", "label": "Apartment"}]
+    assert model["media"]["entity"] == SPEAKER
     assert settings["dim_after_s"] == 20 and settings["start_view"] == "last"
     assert (settings["active_level"], settings["volume_step"], settings["brightness_step"]) == (40, 1, 5)
     assert values["area"] == "_home" and "overview" in values
@@ -102,8 +104,7 @@ async def test_registry_change_resends_model(setup):
     await hass.async_block_till_done()
     await later(hass, 0.3)
     assert "set_model" in setup.knob.kinds()
-    labels = {c["id"]: c["label"] for c in setup.knob.last("set_model")["carousel"]}
-    assert labels[setup.lounge.id] == "Den"
+    assert setup.knob.last("set_model")["room"]["label"] == "Den"
 
 
 async def test_removed_light_resends_model(setup):
@@ -116,7 +117,7 @@ async def test_removed_light_resends_model(setup):
     await hass.async_block_till_done()
     await later(hass, 0.3)
     model = setup.knob.last("set_model")
-    assert setup.lounge.id not in model["light"]
+    assert "light" not in model and model["apps"] == ["media", "home"]
 
 
 async def test_event_calls_service(setup):
@@ -159,22 +160,52 @@ async def test_start_view_options_follow_model(setup):
     hass = setup.hass
     await go_online(setup)
     state = hass.states.get("select.knob_one_start_view")
-    assert state.attributes["options"] == [
-        "last", "_home", "mode:rooms", "mode:climate", "mode:media", "mode:lights",
-        f"{setup.lounge.id}/media", f"{setup.lounge.id}/light"]
+    assert state.attributes["options"] == ["last", "launcher", "app:media", "app:light", "app:home"]
     await hass.services.async_call("select", "select_option", {"entity_id": "select.knob_one_start_view",
-                                                               "option": f"{setup.lounge.id}/light"},
+                                                               "option": "app:light"},
                                    blocking=True)
-    assert setup.knob.last("set_settings")["start_view"] == f"{setup.lounge.id}/light"
+    assert setup.knob.last("set_settings")["start_view"] == "app:light"
+    # A wake into the Light app: the knob gets the room's light values.
+    await go_offline(setup)
+    await go_online(setup)
+    assert (setup.knob.last("set_values")["area"], setup.knob.last("set_values")["view"]) == (setup.lounge.id, "light")
+
+
+@pytest.mark.parametrize("old", ["mode:media", "_home", "lounge/light"])
+async def test_v1_start_view_reads_as_last(hass, old):
+    ctx = await make_setup(hass, options={"start_view": old})
+    assert hass.states.get("select.knob_one_start_view").state == "last"
+    await go_online(ctx)
+    assert ctx.knob.last("set_settings")["start_view"] == "last"
+    assert ctx.knob.last("set_settings")["v"] == 2
+
+
+async def test_start_view_launcher_sends_launcher_values(hass):
+    ctx = await make_setup(hass, options={"start_view": "launcher"})
+    await go_online(ctx)
+    values = ctx.knob.last("set_values")
+    assert (values["area"], values["view"]) == (ctx.lounge.id, "launcher")
+    assert values["media"]["volume"] == 30 and values["light"]["on"] is True
+    assert values["summary"]["media"] == {"state": "playing", "title": "Song A"}
+
+
+async def test_knob_without_area_gets_home_only(hass):
+    ctx = await make_setup(hass, in_lounge=False)
+    await go_online(ctx)
+    model = ctx.knob.last("set_model")
+    assert model["room"] is None and model["apps"] == ["home"]
+    assert [e["id"] for e in model["home"]] == ["_home", ctx.lounge.id]
+    assert ctx.knob.last("set_values")["area"] == "_home"
 
 
 async def test_unload(setup):
     assert await setup.hass.config_entries.async_unload(setup.entry.entry_id)
 
 
-async def test_pocket_store_not_assigned_area_resends_model(setup):
+async def test_pocket_store_not_assigned_area_resends_model(hass):
     from homeassistant.components.frontend.storage import async_system_store
-    hass = setup.hass
+    # A knob in no area: the lounge is one of Home's rooms.
+    setup = await make_setup(hass, in_lounge=False)
     await go_online(setup)
     await later(hass, 1)
     setup.knob.clear()
@@ -182,7 +213,7 @@ async def test_pocket_store_not_assigned_area_resends_model(setup):
     await store.async_set_item("domosenso-pocket-home", {"areas": {setup.lounge.id: {"type": "none"}}})
     await hass.async_block_till_done()
     await later(hass, 0.3)
-    assert [c["id"] for c in setup.knob.last("set_model")["carousel"]] == ["_home"]
+    assert [e["id"] for e in setup.knob.last("set_model")["home"]] == ["_home"]
 
 
 async def test_pocket_store_failure_logs_once(hass, caplog):
@@ -297,7 +328,7 @@ async def test_rooms_sensor_names_player_outside_area(setup, caplog):
         {"id": setup.lounge.id, "name": {"en": "Lounge"}, "media": [TV_PLAYER]}]})
     await hass.async_block_till_done()
     await later(hass, 0.3)
-    assert setup.knob.last("set_model")["media"][setup.lounge.id]["entity"] == TV_PLAYER
+    assert setup.knob.last("set_model")["media"]["entity"] == TV_PLAYER
     assert any("knob_home_rooms" in r.getMessage() and r.levelname == "INFO" for r in caplog.records)
 
 
@@ -307,7 +338,7 @@ async def test_rooms_sensor_area_maps_room_onto_area(setup):
     hass.states.async_set(ROOMS, "1", {"rooms": [
         {"id": "front_room", "area": setup.lounge.id, "name": {"en": "Front room"}, "media": TV_PLAYER}]})
     await go_online(setup)
-    assert setup.knob.last("set_model")["media"][setup.lounge.id]["entity"] == TV_PLAYER
+    assert setup.knob.last("set_model")["media"]["entity"] == TV_PLAYER
 
 
 async def test_rooms_sensor_invalid_falls_back_and_logs_once(setup, caplog):
@@ -320,7 +351,7 @@ async def test_rooms_sensor_invalid_falls_back_and_logs_once(setup, caplog):
         await later(hass, 0.3)
     notes = [r for r in caplog.records if "knob_home_rooms" in r.getMessage() and "not valid" in r.getMessage()]
     assert len(notes) == 1 and notes[0].levelname == "INFO"
-    assert setup.knob.last("set_model")["media"][setup.lounge.id]["entity"] == SPEAKER
+    assert setup.knob.last("set_model")["media"]["entity"] == SPEAKER
 
 
 async def test_active_level_change_resends_settings(setup):
@@ -426,7 +457,7 @@ async def test_player_going_unavailable_resends_model(setup):
     await hass.async_block_till_done()
     await later(hass, 0.3)
     assert "set_model" in setup.knob.kinds()
-    assert setup.lounge.id not in setup.knob.last("set_model")["media"]
+    assert "media" not in setup.knob.last("set_model")
 
 
 def test_changes_model():

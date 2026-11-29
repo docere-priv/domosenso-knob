@@ -41,8 +41,9 @@ HELLO_DEBOUNCE_S = 2.0
 # Home's entry that shows the whole apartment.
 HOME_ID = "_home"
 
-# The launcher's apps, in the ring's order; the model lists those with something behind them. The
-# Room app (the launcher's centre) is not a ring entry: the model says it by `room.climate`.
+# The launcher's apps the model lists, in the ring's order, those with something behind them. Room is
+# a ring entry too (between Light and Home), not listed here: the model says it by `room.climate`.
+# The launcher's centre previews the highlighted app.
 APPS = ("shortcuts", "media", "light", "home")
 # A room's parts the per-area `views` setting can hide, in the order the knob shows them.
 VIEWS = ("media", "light", "climate")
@@ -83,7 +84,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "sound_min": "min", "sound_avg": "avg", "sound_max": "max",
         # The screen when the battery is empty.
         "battery_empty": "Connect the charger",
-        # The Light preview's "+N zones on": the knob writes "+N " before this text.
+        # The Light preview's zones line: the knob writes "<zones_on>: N" (no number before the noun,
+        # which would need plurals).
         "zones_on": "zones on",
     },
     "de": {
@@ -142,8 +144,8 @@ OPT_ACTIONS = "actions"
 PROJECT_MANUFACTURER = "domosenso"
 PROJECT_MODEL = "knob"
 
-# The start view after a wake: the last used, the launcher, or an app (`app:room` is the launcher's
-# centre). Any other stored value (v1's `_home`, `mode:*`, `<area>/<view>`) reads as START_LAST.
+# The start view after a wake: the last used, the launcher, or an app (`app:room`: the Room app, a
+# ring entry while the room has Climate & air readings). Any other stored value (v1's `_home`, `mode:*`, `<area>/<view>`) reads as START_LAST.
 START_LAST = "last"
 START_LAUNCHER = "launcher"
 START_APPS = tuple(f"app:{a}" for a in ("shortcuts", "media", "light", "room", "home"))

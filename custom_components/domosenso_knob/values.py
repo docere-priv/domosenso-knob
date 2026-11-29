@@ -274,7 +274,8 @@ def build_values(snapshot: Snapshot, model: dict, area: str, view: str, *,
         if "light" in model:
             out["light"] = _light_targets(snapshot, model)
     elif view in ("media", "now_playing"):
-        # now_playing (the focus view of the Media app's first subpage) shows what media shows.
+        # now_playing (the focus view of the Media app's Now playing subpage, after Controls) shows
+        # what media shows.
         # Media follows the room's own player only.
         out["media"] = _media(snapshot, model["media"]["entity"] if area == room and "media" in model else None)
     elif view == SOUND_VIEW:

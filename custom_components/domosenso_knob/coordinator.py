@@ -315,8 +315,8 @@ def changes_model(old: Any, new: Any) -> bool:
 
 
 def start_view_options(model: Mapping[str, Any]) -> list[str]:
-    """Last used, the launcher, then the apps the model has, and the Room app (the launcher's
-    centre) when the room has Climate & air readings."""
+    """Last used, the launcher, then the apps the model has, and the Room app (a ring entry) when
+    the room has Climate & air readings."""
     options = [START_LAST, START_LAUNCHER, *(f"app:{app}" for app in model.get("apps", ()) if app != "home")]
     if (model.get("room") or {}).get("climate"):
         options.append("app:room")

@@ -53,6 +53,19 @@
     "mdi:gamepad-variant": "F0297",
     "mdi:book-open-variant": "F14F7",
     "mdi:home-export-outline": "F0F9B",
-    "mdi:home-import-outline": "F0F9C"
+    "mdi:home-import-outline": "F0F9C",
+    "mdi:battery": "F0079",
+    "mdi:battery-10": "F007A",
+    "mdi:battery-20": "F007B",
+    "mdi:battery-30": "F007C",
+    "mdi:battery-40": "F007D",
+    "mdi:battery-50": "F007E",
+    "mdi:battery-60": "F007F",
+    "mdi:battery-70": "F0080",
+    "mdi:battery-80": "F0081",
+    "mdi:battery-90": "F0082",
+    "mdi:battery-outline": "F008E",
+    "mdi:battery-alert": "F0083",
+    "mdi:battery-charging": "F0084"
   }
 }

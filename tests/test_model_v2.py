@@ -267,5 +267,5 @@ def test_battery_empty_string(lang, text):
 
 @pytest.mark.parametrize(("lang", "text"), [("en", "zones on"), ("de", "Zonen an"), ("pl", "strefy wł.")])
 def test_zones_on_string(lang, text):
-    # The knob writes "+N " before it (knob_ui.cpp: "+%d " + zones_on), so no placeholder.
+    # The knob writes "<zones_on>: N" (knob_ui.cpp), so no placeholder.
     assert build_model(home(), SETTINGS, lang, room="living_room")["strings"]["zones_on"] == text

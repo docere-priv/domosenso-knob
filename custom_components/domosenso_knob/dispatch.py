@@ -7,7 +7,7 @@ call (protocol v2: media, light and shortcuts are the room's own), so an event o
 `_home` or v1's `_media` calls nothing.
 - `turn`: `value` is the absolute 0-100 after the knob's local step (views media and light; on
   light `target` is the light target's entity id);
-- `tap`: `target` is play | next | prev | enter (media) or `toggle:<entity>` (view light: on ->
+- `tap`: `target` is play | next | prev (media) or `toggle:<entity>` (view light: on ->
   light.turn_off; off -> scene.turn_on of the target's `on_scene`, else light.turn_on);
 - `hold`, `swipe`: local navigation, no call;
 - `focus`: the new area and view, no call (the coordinator pushes values for it);

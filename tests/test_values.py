@@ -1,13 +1,14 @@
 from dataclasses import replace
+from datetime import UTC, datetime
 
 from custom_components.domosenso_knob.model import EntityState, KnobSettings, build_model
 from custom_components.domosenso_knob.values import build_values
 
 
-def values(home, area, view, room="living_room", **states):
+def values(home, area, view, room="living_room", now=None, **states):
     """The values of `area`'s `view` on a knob in `room`."""
     snap = replace(home, states={**home.states, **{k: EntityState(*v) for k, v in states.items()}})
-    return build_values(snap, build_model(snap, KnobSettings(), "en", room=room), area, view)
+    return build_values(snap, build_model(snap, KnobSettings(), "en", room=room), area, view, now=now)
 
 
 def test_values_media_playing(home):
@@ -147,3 +148,33 @@ def test_values_air_equals_climate(home):
     climate = build_values(snap, model, "living_room", "climate")
     assert air == {**climate, "view": "air"}
     assert air["climate"]["co2"] == 900 and air["climate"]["temp"] == 21.5
+
+
+SPEAKER = "media_player.living_room_speaker"
+TRACK = {"friendly_name": "x", "media_title": "Song", "media_duration": 240.4, "media_position": 60,
+         "media_position_updated_at": "2026-11-29T18:00:00+00:00"}
+AT = datetime(2026, 11, 29, 18, 0, 30, tzinfo=UTC)
+
+
+def test_now_playing_progress_moves_on_while_playing(home):
+    m = values(home, "living_room", "now_playing", now=AT, **{SPEAKER: ("playing", TRACK)})["media"]
+    assert (m["position"], m["duration"]) == (90, 240)
+
+
+def test_now_playing_progress_stands_while_paused(home):
+    m = values(home, "living_room", "now_playing", now=AT, **{SPEAKER: ("paused", TRACK)})["media"]
+    assert (m["position"], m["duration"]) == (60, 240)
+
+
+def test_now_playing_progress_capped_at_the_duration(home):
+    late = datetime(2026, 11, 29, 19, 0, 0, tzinfo=UTC)
+    m = values(home, "living_room", "now_playing", now=late, **{SPEAKER: ("playing", TRACK)})["media"]
+    assert m["position"] == 240
+
+
+def test_no_progress_without_a_duration_or_off_now_playing(home):
+    stream = {k: v for k, v in TRACK.items() if k != "media_duration"}
+    assert "position" not in values(home, "living_room", "now_playing", now=AT, **{SPEAKER: ("playing", stream)})["media"]
+    assert "position" not in values(home, "living_room", "now_playing", now=AT, **{SPEAKER: ("idle", TRACK)})["media"]
+    # Controls and Sound carry no progress: their pushes stay equal while a track plays.
+    assert "position" not in values(home, "living_room", "media", now=AT, **{SPEAKER: ("playing", TRACK)})["media"]

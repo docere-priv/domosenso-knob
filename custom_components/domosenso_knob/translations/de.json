@@ -44,7 +44,7 @@
         "name": "Startansicht",
         "state": {
           "last": "Zuletzt verwendet",
-          "_home": "Übersicht"
+          "launcher": "Startmenü"
         }
       }
     }

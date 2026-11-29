@@ -1,4 +1,5 @@
-"""The model of the knob protocol v1: which areas the carousel shows and what each offers.
+"""The model of the knob protocol v2: the knob's own room (its device's area) and what it offers,
+the launcher's apps, and the other rooms Home summarises.
 
 Pure Python: nothing here imports Home Assistant. The integration's adapter (a later task) fills a
 `Snapshot` from Home Assistant's registries and states, then calls `build_model`.
@@ -10,13 +11,14 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from .const import (
-    CLIMATE_DEVICE_CLASSES, CLIMATE_READINGS, HOME_ID, MAX_ACTIONS, MAX_CAROUSEL, MAX_CLIMATE_ROOMS, MAX_LABEL,
-    MAX_LIGHT_ROOMS, MAX_MODEL_BYTES, MAX_SCENES, MAX_SOURCES, MODEL_WARN_BYTES, PROTOCOL_VERSION, STRINGS, VIEWS)
+    APPS, AUDIO_COMPONENT, AUDIO_NODE_PREFIX, AUDIO_OFFSET, CLIMATE_DEVICE_CLASSES, CLIMATE_READINGS, HOME_ID, MAX_ACTIONS, MAX_HOME, MAX_LABEL, MAX_MODEL_BYTES,
+    HUE_STATIC_SCENE_ATTRIBUTES, MAX_SCENES, MAX_SHORTCUTS, MAX_SOURCES, MAX_TARGETS, MODEL_WARN_BYTES, PROTOCOL_VERSION, STRINGS, VIEWS)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -52,6 +54,10 @@ class Snapshot:
     store: Pocket's home store (home-store.js) or None.
     settings: the knob's per-room settings (store.py's data, gone entities already back to their
         defaults: store.resolve) or None for all defaults.
+    audio_boards: area id -> the audio-sensor boards in it (the adapter finds them in the device
+        registry), each `{level: <its Sound level sensor>, node: <its ESPHome hostname>|None}`.
+    entity_devices: entity id -> its device id, for the lights and scenes the registry places on a
+        device, in registry order (a Hue group's light and its scenes share the group's device).
     """
 
     areas: tuple[Area, ...] = ()
@@ -60,6 +66,8 @@ class Snapshot:
     rooms: tuple[Mapping[str, Any], ...] = ()
     store: Mapping[str, Any] | None = None
     settings: Mapping[str, Any] | None = None
+    audio_boards: Mapping[str, Sequence[Mapping[str, Any]]] = field(default_factory=dict)
+    entity_devices: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -93,6 +101,8 @@ def snapshot_from_dict(raw: Mapping[str, Any]) -> Snapshot:
         rooms=tuple(raw.get("rooms", [])),
         store=raw.get("store"),
         settings=raw.get("settings"),
+        audio_boards={k: tuple(v) for k, v in raw.get("audio_boards", {}).items()},
+        entity_devices=dict(raw.get("entity_devices", {})),
     )
 
 
@@ -226,7 +236,7 @@ def sources_of(state: EntityState) -> list[str]:
 
 # store.py AREA_DEFAULTS, repeated here so the core stays free of Home Assistant.
 _AREA_DEFAULTS: Mapping[str, Any] = {"visible": True, "position": 0, "views": list(VIEWS), "media_player": None,
-                                     "scenes": None, "actions": []}
+                                     "scenes": None, "actions": [], "zones": [], "on_scenes": {}}
 
 
 def knob_area(snapshot: Snapshot, area_id: str) -> Mapping[str, Any]:
@@ -275,11 +285,92 @@ def area_scene_ids(snapshot: Snapshot, area_id: str) -> list[str]:
     return area_scenes(snapshot, area_id)
 
 
+
+# --- the Light app's targets: the room's light, then its zones ------------------------------------
+
+
+def light_targets(snapshot: Snapshot, area_id: str) -> list[str]:
+    """The lights the Light app drives, as its `views` setting allows: the area's light
+    (chosen_light), then each zone of the settings in its order; a zone Home Assistant no longer
+    has, or one listed twice, is left out. Uncut (the model cuts to MAX_TARGETS)."""
+    area = knob_area(snapshot, area_id)
+    if "light" not in area["views"]:
+        return []
+    room = chosen_light(snapshot, area_id)
+    out = [room] if room else []
+    for zone in area["zones"] or ():
+        if isinstance(zone, str) and zone.startswith("light.") and zone in snapshot.states and zone not in out:
+            out.append(zone)
+    return out
+
+
+def _hue_group_type(state: EntityState | None) -> str | None:
+    attrs = state.attributes if state is not None else {}
+    kind = attrs.get("hue_type")
+    return kind if attrs.get("is_hue_group") and isinstance(kind, str) else None
+
+
+def group_scenes(snapshot: Snapshot, light: str) -> list[str]:
+    """The scenes of a light's Hue group: the scene entities on the light's device (Hue places a
+    room's or a zone's grouped light and its scenes on the group's device), then those whose
+    `group_name` and `group_type` are the light's name and Hue type (for a light without a device
+    link). Only scenes Home Assistant has; [] for a light that is no Hue group and has no device
+    scenes."""
+    out: list[str] = []
+    device = snapshot.entity_devices.get(light)
+    if device:
+        out = [e for e, d in snapshot.entity_devices.items()
+               if d == device and e.startswith("scene.") and e in snapshot.states]
+    state = snapshot.states.get(light)
+    kind = _hue_group_type(state)
+    name = state.attributes.get("friendly_name") if state is not None else None
+    if kind and isinstance(name, str) and name:
+        for entity in snapshot.states:
+            if not entity.startswith("scene.") or entity in out:
+                continue
+            attrs = snapshot.states[entity].attributes
+            if attrs.get("group_type") == kind and str(attrs.get("group_name", "")).casefold() == name.casefold():
+                out.append(entity)
+    return out
+
+
+def is_smart_scene(state: EntityState | None) -> bool:
+    """A Hue smart scene (time of day): a scene of a Hue group (`group_name`, `group_type`) with
+    `is_active` (only smart scenes carry it) and without the static attributes an ordinary Hue
+    scene carries (brightness, speed, is_dynamic)."""
+    if state is None:
+        return False
+    attrs = state.attributes
+    return ("group_name" in attrs and "group_type" in attrs and "is_active" in attrs
+            and not any(a in attrs for a in HUE_STATIC_SCENE_ATTRIBUTES))
+
+
+def smart_scene(snapshot: Snapshot, light: str) -> str | None:
+    """The light's Hue smart scene (the first of its group's scenes that is one), None without."""
+    return next((s for s in group_scenes(snapshot, light) if is_smart_scene(snapshot.states.get(s))), None)
+
+
+def on_scene(snapshot: Snapshot, area_id: str, light: str) -> str | None:
+    """What a tap "on" activates for a target: the settings' scene for it while Home Assistant has
+    it, else the light's smart scene, else None (light.turn_on)."""
+    override = (knob_area(snapshot, area_id)["on_scenes"] or {}).get(light)
+    if isinstance(override, str) and override in snapshot.states:
+        return override
+    return smart_scene(snapshot, light)
+
+
+def target_scenes(snapshot: Snapshot, area_id: str, light: str) -> list[str]:
+    """A target's scenes: the room's light has the area's (area_scene_ids: the favourites, else all),
+    a zone its Hue group's (group_scenes)."""
+    if light == chosen_light(snapshot, area_id):
+        return area_scene_ids(snapshot, area_id)
+    return group_scenes(snapshot, light)
+
 def climate_sensors(snapshot: Snapshot, area_id: str) -> dict[str, str]:
     """The area's Climate & air readings, values key -> sensor: the home inputs' room's `climate` and
     `air` sensors, then the area's own sensors by device class for the keys still missing. Only
-    sensors Home Assistant has. One definition for model.climate_rooms, the climate view's values and
-    the settings card's `has.climate`."""
+    sensors Home Assistant has. One definition for the model's `room.climate`, Home's summaries, the
+    climate view's values and the settings card's `has.climate`."""
     room = _defaults_by_area(snapshot).get(area_id, {})
     found: dict[str, str] = {}
     for key, (section, name) in CLIMATE_READINGS.items():
@@ -294,6 +385,60 @@ def climate_sensors(snapshot: Snapshot, area_id: str) -> dict[str, str]:
     return {key: found[key] for key in CLIMATE_READINGS if key in found}
 
 
+def _is_number(state: EntityState | None) -> bool:
+    if state is None or state.state in GONE:
+        return False
+    try:
+        return math.isfinite(float(state.state))
+    except (TypeError, ValueError):
+        return False
+
+
+def sound_sensors(snapshot: Snapshot, area_id: str) -> tuple[str, str | None] | None:
+    """(level sensor, offset sensor or None) of the area's audio-sensor board, None without one.
+
+    The board: the first in the area with a Sound level sensor. Its offset: the audio-sensor
+    template sensor `sensor.*_spl_offset` whose `area` attribute is the area's name, else
+    `sensor.<room>_spl_offset` where `audio-sensor-<room>` is the board's hostname (the component's
+    default id_prefix). Found whether or not it has a number now (the caller watches it)."""
+    board = next((b for b in snapshot.audio_boards.get(area_id, ()) if b.get("level")), None)
+    if board is None:
+        return None
+    name = next((a.name for a in snapshot.areas if a.id == area_id), None)
+    offset = None
+    if name:
+        wanted = name.casefold()
+        offset = next((e for e in snapshot.states if e.startswith("sensor.") and e.endswith("_spl_offset")
+                       and snapshot.states[e].attributes.get("component") == AUDIO_COMPONENT
+                       and str(snapshot.states[e].attributes.get("area", "")).casefold() == wanted), None)
+    node = board.get("node")
+    if offset is None and isinstance(node, str) and node.startswith(AUDIO_NODE_PREFIX):
+        guess = AUDIO_OFFSET.format(prefix=node.removeprefix(AUDIO_NODE_PREFIX).replace("-", "_"))
+        offset = guess if guess in snapshot.states else None
+    return board["level"], offset
+
+
+def spl_offset(snapshot: Snapshot, offset: str | None) -> str | None:
+    """The offset sensor when it turns dBFS into dB SPL: whenever it has a finite number, calibrated
+    or an estimate (the board's `<prefix>_spl_calibrated` off), as the Ramka shows it. None: the
+    knob shows dBFS."""
+    return offset if offset and _is_number(snapshot.states.get(offset)) else None
+
+
+def area_sound(snapshot: Snapshot, area_id: str) -> dict | None:
+    """The model's `sound` of an area: its level sensor, its offset while that gives dB SPL
+    (spl_offset; the unit is then dB, else the board's dBFS and `offset` null), None without a
+    board or with Media hidden by the `views` setting (Sound is a Media subpage)."""
+    if "media" not in knob_area(snapshot, area_id)["views"]:
+        return None
+    found = sound_sensors(snapshot, area_id)
+    if found is None:
+        return None
+    level, offset = found
+    offset = spl_offset(snapshot, offset)
+    return {"entity": level, "offset": offset, "unit": "dB" if offset else "dBFS"}
+
+
 def comfort_room(snapshot: Snapshot, area_id: str) -> str:
     """The room id climate-air names the area's comfort helpers by: `outside` for an outside area,
     else the home inputs' room on the area, else the area id."""
@@ -303,27 +448,14 @@ def comfort_room(snapshot: Snapshot, area_id: str) -> str:
     return room["id"] if room and room.get("id") else area_id
 
 
-def resolve_media_area(model: Mapping[str, Any], states: Mapping[str, EntityState], last: str | None) -> str | None:
-    """The area the Media mode (`_media`) stands for, sticky: `last` (the one the knob shows or
-    used last) while it plays, else the first whose player plays, else `last`, else the first with
-    media; None without any. In carousel order, then the model's other media areas. A second player
-    starting does not take the view from one that still plays."""
-    media = model.get("media", {})
-    order = [e["id"] for e in model.get("carousel", ()) if e["id"] in media]
-    order += [a for a in media if a not in order]
-
-    def playing(area: str) -> bool:
-        state = states.get(media[area]["entity"])
-        return state is not None and state.state == "playing"
-
-    if last in media and playing(last):
-        return last
-    for area in order:
-        if playing(area):
-            return area
-    if last in media:
-        return last
-    return order[0] if order else None
+def area_parts(snapshot: Snapshot, area_id: str) -> dict[str, Any]:
+    """What the knob shows of an area, as its `views` setting allows: `player` (area_player),
+    `light` (chosen_light) and `climate` (whether it has Climate & air readings). One definition for
+    the room's apps, Home's summaries and the values."""
+    allowed = knob_area(snapshot, area_id)["views"]
+    return {"player": area_player(snapshot, area_id) if "media" in allowed else None,
+            "light": chosen_light(snapshot, area_id) if "light" in allowed else None,
+            "climate": "climate" in allowed and bool(climate_sensors(snapshot, area_id))}
 
 
 def area_scenes(snapshot: Snapshot, area_id: str) -> list[str]:
@@ -387,91 +519,90 @@ class _Cuts:
 # --- the model ----------------------------------------------------------------------------------
 
 
-def build_model(snapshot: Snapshot, settings: KnobSettings, lang: str, *,
+def build_model(snapshot: Snapshot, settings: KnobSettings, lang: str, *, room: str | None,
                 logged_cuts: set[str] | None = None) -> dict:
     """The `model` variable of knob_set_model, as a dict (the caller JSON-encodes it).
 
+    `room`: the knob's own area (its device's area in Home Assistant), None when it has none: the
+    model then has Home only (`room: null`, no `media`, `light` or `shortcuts`).
     `logged_cuts`: a set the caller keeps between builds; the firmware-limit warnings then name
     each cut once until it changes. Without it every build warns.
     """
     cuts = _Cuts()
     strings = STRINGS.get(lang, STRINGS["en"])
+    model: dict[str, Any] = {"v": PROTOCOL_VERSION, "lang": lang, "strings": dict(strings), "room": None}
 
-    entries: list[dict] = []
-    media: dict[str, dict] = {}
-    light: dict[str, dict] = {}
-    climate_rooms: list[dict] = []
-    light_rooms: list[str] = []
-    for area_id in visible_area_ids(snapshot):
-        allowed = knob_area(snapshot, area_id)["views"]
-        label = cuts.label(_area_name(snapshot, area_id, lang))
-        # The area's `views` setting governs its room views and the modes alike: a room without
-        # `media` is not in the Media mode, without `light` not in Lights, without `climate` not in
-        # the Climate & air lens.
-        views: list[str] = []
-        player = area_player(snapshot, area_id) if "media" in allowed else None
-        lamp = chosen_light(snapshot, area_id) if "light" in allowed else None
-        if player:
-            views.append("media")
+    if room is not None:
+        # The room is the knob's own even when the settings hide it from Home elsewhere; its
+        # `views` setting still hides its parts.
+        parts = area_parts(snapshot, room)
+        model["room"] = {"id": room, "label": cuts.label(_area_name(snapshot, room, lang)),
+                         "climate": parts["climate"]}
+        if parts["player"]:
             # Source names travel whole: select_source needs the exact name. The knob cuts them
-            # for display only (knob_ui.cpp render_picker_).
-            sources = sources_of(snapshot.states[player])
-            media[area_id] = {"entity": player, "sources": cuts.items(f"sources of {player}", sources, MAX_SOURCES)}
-        if lamp:
-            views.append("light")
-            scenes = [{"id": sid, "label": cuts.label(snapshot.states[sid].attributes.get("friendly_name") or sid)}
-                      for sid in area_scene_ids(snapshot, area_id)]
-            light[area_id] = {"entity": lamp, "scenes": cuts.items(f"scenes of {lamp}", scenes, MAX_SCENES)}
-            light_rooms.append(area_id)
-        if "climate" in allowed and climate_sensors(snapshot, area_id):
-            views.append("climate")
-            climate_rooms.append({"id": area_id, "label": label, "outside": is_outside(snapshot, area_id)})
-        if views:
-            entries.append({"id": area_id, "label": label, "views": views})
+            # for display only.
+            sources = sources_of(snapshot.states[parts["player"]])
+            model["media"] = {"entity": parts["player"],
+                              "sources": cuts.items(f"sources of {parts['player']}", sources, MAX_SOURCES)}
+        sound = area_sound(snapshot, room)
+        if sound:
+            model["sound"] = sound
+        targets = _light_targets(snapshot, room, lang, cuts)
+        if targets:
+            model["light"] = {"targets": targets}
+        shortcuts = _shortcuts(snapshot, settings, room, cuts)
+        if shortcuts:
+            model["shortcuts"] = shortcuts
 
-    # The overview takes one slot of the carousel.
-    entries = cuts.items("carousel", entries, MAX_CAROUSEL - 1)
-    # Outside last (a stable sort keeps the order within); above the limit the inside rooms are cut
-    # first, so the outside reading stays.
-    inside = [r for r in climate_rooms if not r["outside"]]
-    outside = [r for r in climate_rooms if r["outside"]][:MAX_CLIMATE_ROOMS]
-    if len(inside) + len(outside) > MAX_CLIMATE_ROOMS:
-        cuts.notes.append(f"climate rooms: {len(climate_rooms)} cut to {MAX_CLIMATE_ROOMS} (inside rooms first)")
-        inside = inside[:MAX_CLIMATE_ROOMS - len(outside)]
-    climate_rooms = inside + outside
-    light_rooms = cuts.items("light rooms", light_rooms, MAX_LIGHT_ROOMS)
-    # What no list keeps does not travel: media follows the carousel, a light also the Lights mode.
-    kept = {e["id"] for e in entries}
-    media = {k: v for k, v in media.items() if k in kept}
-    light = {k: v for k, v in light.items() if k in kept or k in light_rooms}
-    modes = [mode for mode, present in (("rooms", entries), ("climate", climate_rooms), ("media", media),
-                                        ("lights", light_rooms)) if present]
-
-    actions: dict[str, list[dict]] = {HOME_ID: [], **{e["id"]: [] for e in entries}}
-    for action in settings.actions:
-        key = action.area or HOME_ID
-        if action.entity_id not in snapshot.states or key not in actions:
-            # The entity is gone (renamed, deleted), or its area: no dead button.
-            continue
-        actions[key].append({"id": action.entity_id, "label": cuts.label(action.label), "icon": action.icon,
-                             "confirm": action.confirm})
-    actions = {k: cuts.items(f"actions of {k}", v, MAX_ACTIONS) for k, v in actions.items()}
-
-    model = {
-        "v": PROTOCOL_VERSION,
-        "lang": lang,
-        "strings": dict(strings),
-        "carousel": [{"id": HOME_ID, "label": cuts.label(strings["apartment"])}, *entries],
-        "media": media,
-        "light": light,
-        "actions": actions,
-        "modes": modes,
-        "climate_rooms": climate_rooms,
-        "light_rooms": light_rooms,
-    }
+    others = [{"id": a, "label": cuts.label(_area_name(snapshot, a, lang))} for a in visible_area_ids(snapshot)
+              if a != room and _has_summary(area_parts(snapshot, a))]
+    # The overview takes one slot.
+    model["home"] = [{"id": HOME_ID, "label": cuts.label(strings["apartment"])},
+                     *cuts.items("home", others, MAX_HOME - 1)]
+    # Home always has the overview.
+    present = {"shortcuts": "shortcuts" in model, "media": "media" in model, "light": "light" in model,
+               "home": True}
+    model["apps"] = [app for app in APPS if present[app]]
+    # The keys in the order the protocol lists them.
+    model = {k: model[k] for k in ("v", "lang", "strings", "room", "apps", "media", "sound", "light", "shortcuts", "home")
+             if k in model}
     fit_model(model, cuts)
     cuts.log(logged_cuts)
     return model
+
+
+def _light_targets(snapshot: Snapshot, room: str, lang: str, cuts: _Cuts) -> list[dict]:
+    """The model's light targets: the room's light named by the room, each zone by its own name,
+    each with its scenes (cut to MAX_SCENES) and its on_scene."""
+    out = []
+    room_light = chosen_light(snapshot, room)
+    for lamp in cuts.items(f"light targets of {room}", light_targets(snapshot, room), MAX_TARGETS):
+        name = (_area_name(snapshot, room, lang) if lamp == room_light
+                else snapshot.states[lamp].attributes.get("friendly_name") or lamp)
+        scenes = [{"id": sid, "label": cuts.label(snapshot.states[sid].attributes.get("friendly_name") or sid)}
+                  for sid in target_scenes(snapshot, room, lamp)]
+        out.append({"entity": lamp, "label": cuts.label(str(name)),
+                    "scenes": cuts.items(f"scenes of {lamp}", scenes, MAX_SCENES),
+                    "on_scene": on_scene(snapshot, room, lamp)})
+    return out
+
+
+def _has_summary(parts: Mapping[str, Any]) -> bool:
+    return bool(parts["player"] or parts["light"] or parts["climate"])
+
+
+def _shortcuts(snapshot: Snapshot, settings: KnobSettings, room: str, cuts: _Cuts) -> list[dict]:
+    """The room's quick actions, then the apartment's, each list cut to MAX_ACTIONS. An entity Home
+    Assistant no longer has (renamed, deleted) is left out: no dead button."""
+    lists: dict[str | None, list[dict]] = {room: [], None: []}
+    for action in settings.actions:
+        if action.area not in lists or action.entity_id not in snapshot.states:
+            continue
+        lists[action.area].append({"id": action.entity_id, "label": cuts.label(action.label), "icon": action.icon,
+                                   "confirm": action.confirm})
+    out = (cuts.items(f"shortcuts of {room}", lists[room], MAX_ACTIONS)
+           + cuts.items("shortcuts of the apartment", lists[None], MAX_ACTIONS))
+    return cuts.items("shortcuts", out, MAX_SHORTCUTS)
 
 
 def model_bytes(model: Mapping[str, Any]) -> int:
@@ -481,24 +612,29 @@ def model_bytes(model: Mapping[str, Any]) -> int:
 
 
 def fit_model(model: dict, cuts: _Cuts) -> None:
-    """Keep the model within the knob's MAX_MODEL_BYTES, which refuses a larger one: cut the last
-    scene of the area with the most scenes, then the last source of the area with the most sources,
-    until it fits. Each area's cut is noted once; above MODEL_WARN_BYTES a note says so."""
+    """Keep the model within the knob's MAX_MODEL_BYTES, which refuses a larger one: cut a scene of
+    the light target with the most scenes (the later one of equals), then the room's last source,
+    until it fits. Each cut is noted once; above MODEL_WARN_BYTES a note says so."""
     size = model_bytes(model)
-    before: dict[tuple[str, str], int] = {}
-    for section, key in (("light", "scenes"), ("media", "sources")):
-        while size > MAX_MODEL_BYTES:
-            lists = [(len(entry[key]), area) for area, entry in model[section].items() if entry[key]]
-            if not lists:
-                break
-            _, area = max(lists)
-            before.setdefault((key, area), len(model[section][area][key]))
-            model[section][area][key].pop()
-            size = model_bytes(model)
-    for (key, area), count in before.items():
-        section = "light" if key == "scenes" else "media"
-        cuts.notes.append(f"{key} of {model[section][area]['entity']}: {count} cut to "
-                          f"{len(model[section][area][key])} to fit the model in {MAX_MODEL_BYTES} bytes")
+    targets = (model.get("light") or {}).get("targets", [])
+    scenes_before: dict[str, int] = {}
+    while size > MAX_MODEL_BYTES and any(t["scenes"] for t in targets):
+        target = max(reversed(targets), key=lambda t: len(t["scenes"]))
+        scenes_before.setdefault(target["entity"], len(target["scenes"]))
+        target["scenes"].pop()
+        size = model_bytes(model)
+    for target in targets:
+        if target["entity"] in scenes_before:
+            cuts.notes.append(f"scenes of {target['entity']}: {scenes_before[target['entity']]} cut to "
+                              f"{len(target['scenes'])} to fit the model in {MAX_MODEL_BYTES} bytes")
+    media = model.get("media")
+    sources_before = len(media["sources"]) if media else 0
+    while size > MAX_MODEL_BYTES and media and media["sources"]:
+        media["sources"].pop()
+        size = model_bytes(model)
+    if media and len(media["sources"]) != sources_before:
+        cuts.notes.append(f"sources of {media['entity']}: {sources_before} cut to "
+                          f"{len(media['sources'])} to fit the model in {MAX_MODEL_BYTES} bytes")
     if size > MAX_MODEL_BYTES:
         cuts.notes.append(f"model still above {MAX_MODEL_BYTES} bytes after cutting scenes and sources: "
                           "the knob refuses it and keeps its previous model")

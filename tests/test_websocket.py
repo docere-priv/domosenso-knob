@@ -64,6 +64,74 @@ async def test_ws_settings_returns_choices(setup, hass_ws_client):
     assert LAMP not in result["actions_available"]
 
 
+def hue_group(hass, name, kind, light_id, scenes, area_id=None):
+    """A Hue-like group: a device holding the group's light and its scenes (`(object id, smart?)`)."""
+    from homeassistant.helpers import device_registry as dr
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    entry = MockConfigEntry(domain="hue_like")
+    entry.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(config_entry_id=entry.entry_id,
+                                                    identifiers={("hue_like", light_id)}, name=name)
+    ents = er.async_get(hass)
+    light = ents.async_get_or_create("light", "hue_like", light_id, suggested_object_id=light_id,
+                                     config_entry=entry, device_id=device.id)
+    if area_id:
+        ents.async_update_entity(light.entity_id, area_id=area_id)
+    hass.states.async_set(light.entity_id, "off", {"friendly_name": name, "is_hue_group": True, "hue_type": kind})
+    out = []
+    for object_id, is_smart in scenes:
+        scene = ents.async_get_or_create("scene", "hue_like", object_id, suggested_object_id=object_id,
+                                         config_entry=entry, device_id=device.id)
+        attrs = {"friendly_name": object_id.replace("_", " "), "group_name": name, "group_type": kind,
+                 "name": object_id}
+        attrs.update({"is_active": False} if is_smart else {"speed": 0.5, "brightness": 128, "is_dynamic": False})
+        hass.states.async_set(scene.entity_id, "unknown", attrs)
+        out.append(scene.entity_id)
+    return light.entity_id, out
+
+
+async def test_ws_settings_offers_lights_and_scenes_by_light(setup, hass_ws_client):
+    hass = setup.hass
+    sofa, (film, daylight) = hue_group(hass, "Sofa nook", "zone", "sofa_nook",
+                                       [("sofa_film", False), ("sofa_daylight", True)])
+    place(hass, "scene.lounge_evening", setup.lounge.id, friendly_name="Evening")
+    place(hass, "light.hall_strip", None, state="off", friendly_name="Strip")
+    client = await hass_ws_client(hass)
+    msg = await ws(client, type="domosenso_knob/settings", entry_id=setup.entry.entry_id)
+    assert msg["success"], msg
+    result = msg["result"]
+    assert result["lights"] == ["light.hall_strip", LAMP, sofa]
+    # The room's light offers the room's scenes; a zone its group's; a light without any is left out.
+    assert result["scenes_by_light"] == {
+        LAMP: [{"id": "scene.lounge_evening", "label": "Evening"}],
+        sofa: [{"id": film, "label": "sofa film"}, {"id": daylight, "label": "sofa daylight"}]}
+    assert result["on_scene_defaults"] == {sofa: daylight}
+
+
+async def test_zones_reach_the_knob_and_a_tap_activates_the_smart_scene(setup, hass_ws_client):
+    from homeassistant.core import ServiceCall
+    hass = setup.hass
+    sofa, (film, daylight) = hue_group(hass, "Sofa nook", "zone", "sofa_nook",
+                                       [("sofa_film", False), ("sofa_daylight", True)])
+    scene_calls: list[ServiceCall] = []
+    hass.services.async_register("scene", "turn_on", lambda call: scene_calls.append(call))
+    await go_online(setup)
+    await later(hass, 1)
+    client = await hass_ws_client(hass)
+    msg = await ws(client, type="domosenso_knob/settings/update", entry_id=setup.entry.entry_id,
+                   patch={"areas": {setup.lounge.id: {"zones": [sofa]}}})
+    assert msg["success"], msg
+    targets = setup.knob.last("set_model")["light"]["targets"]
+    assert [t["entity"] for t in targets] == [LAMP, sofa]
+    assert targets[1] == {"entity": sofa, "label": "Sofa nook", "on_scene": daylight,
+                          "scenes": [{"id": film, "label": "sofa film"}, {"id": daylight, "label": "sofa daylight"}]}
+    hass.bus.async_fire("esphome.knob_input", {"device_id": setup.device.id, "knob": "knob-one",
+                                               "area": setup.lounge.id, "view": "light", "kind": "tap",
+                                               "target": f"toggle:{sofa}", "value": "0"})
+    await hass.async_block_till_done()
+    assert [c.data["entity_id"] for c in scene_calls] == [daylight]
+
+
 async def test_ws_unknown_entry_is_an_error(setup, hass_ws_client):
     client = await hass_ws_client(setup.hass)
     msg = await ws(client, type="domosenso_knob/settings", entry_id="nope")
@@ -100,7 +168,7 @@ async def test_ws_update_resends_settings_and_model(setup, hass_ws_client):
     assert msg["success"], msg
     assert msg["result"]["settings"]["home_actions"] == [{**actions[0], "confirm": False}]
     assert setup.knob.kinds()[:2] == ["set_model", "set_settings"]
-    assert setup.knob.last("set_model")["actions"]["_home"] == [
+    assert setup.knob.last("set_model")["shortcuts"] == [
         {"id": "script.film_night", "label": "Film", "icon": "mdi:movie", "confirm": False}]
     # A room's own action goes to that room's list.
     setup.knob.clear()
@@ -108,7 +176,8 @@ async def test_ws_update_resends_settings_and_model(setup, hass_ws_client):
                    patch={"areas": {setup.lounge.id: {"actions": [{"entity_id": "script.film_night",
                                                                    "label": "Film here"}]}}})
     assert msg["success"], msg
-    assert setup.knob.last("set_model")["actions"][setup.lounge.id][0]["label"] == "Film here"
+    # The room's first, then the apartment's.
+    assert [s["label"] for s in setup.knob.last("set_model")["shortcuts"]] == ["Film here", "Film"]
     # A change that leaves the model as it is: settings only.
     setup.knob.clear()
     msg = await ws(client, type="domosenso_knob/settings/update", entry_id=setup.entry.entry_id,
@@ -133,7 +202,7 @@ async def test_settings_update_while_offline_resent_on_connect(setup, hass_ws_cl
     assert setup.knob.calls == []
     await go_online(setup)
     assert setup.knob.kinds() == ["set_model", "set_settings", "set_values"]
-    assert [a["id"] for a in setup.knob.last("set_model")["actions"]["_home"]] == ["script.lights_out"]
+    assert [a["id"] for a in setup.knob.last("set_model")["shortcuts"]] == ["script.lights_out"]
 
 
 async def test_migrates_text_quick_actions_into_store(hass, hass_storage):
@@ -154,7 +223,7 @@ async def test_migrates_text_quick_actions_into_store(hass, hass_storage):
     await hass.async_block_till_done()
     assert len(ctx.entry.runtime_data.store_data["home_actions"]) == 1
     await go_online(ctx)
-    assert ctx.knob.last("set_model")["actions"]["_home"][0]["id"] == "automation.x"
+    assert ctx.knob.last("set_model")["shortcuts"][0]["id"] == "automation.x"
 
 
 async def test_migration_drops_only_bad_actions(hass, caplog):
@@ -169,3 +238,76 @@ async def test_migration_drops_only_bad_actions(hass, caplog):
     dropped = [r for r in caplog.records if r.levelname == "WARNING" and "dropped" in r.getMessage()]
     assert len(dropped) == 2
     assert "actions" not in ctx.entry.options
+
+
+async def test_ws_settings_knob_area_and_icons(hass, hass_ws_client):
+    # The knob's room: its device's area, by id and name.
+    setup = await make_setup(hass)
+    client = await hass_ws_client(hass)
+    msg = await ws(client, type="domosenso_knob/settings", entry_id=setup.entry.entry_id)
+    assert msg["success"], msg
+    result = msg["result"]
+    assert result["knob_area"] == {"id": setup.lounge.id, "name": "Lounge", "light": LAMP}
+    # The icons the firmware draws (knob_icons.json, the catalog's icons.yaml): the generic one
+    # first, then the launcher's apps.
+    icons = result["icons"]
+    assert icons[0] == "mdi:gesture-tap"
+    assert {"mdi:music", "mdi:lightbulb", "mdi:home", "mdi:movie"} <= set(icons)
+    assert all(name.startswith("mdi:") for name in icons)
+    assert len(icons) == len(set(icons))
+
+
+async def test_ws_settings_no_area(hass, hass_ws_client):
+    setup = await make_setup(hass, in_lounge=False)
+    client = await hass_ws_client(hass)
+    msg = await ws(client, type="domosenso_knob/settings", entry_id=setup.entry.entry_id)
+    assert msg["success"], msg
+    assert msg["result"]["knob_area"] is None
+
+
+async def test_icons_loaded_without_blocking(hass, hass_ws_client):
+    # The icon list is read once in an executor job during setup, never at import and never on the
+    # event loop (Home Assistant logs a blocking call otherwise).
+    from custom_components.domosenso_knob import websocket
+
+    assert not hasattr(websocket, "ICONS")
+    hass.data.pop(DOMAIN, None)
+    setup = await make_setup(hass)
+    loaded = hass.data[DOMAIN]["icons"]
+    assert loaded[0] == "mdi:gesture-tap" and "mdi:lightbulb" in loaded
+    client = await hass_ws_client(hass)
+    msg = await ws(client, type="domosenso_knob/settings", entry_id=setup.entry.entry_id)
+    assert msg["result"]["icons"] == loaded
+
+
+async def test_a_late_smart_scene_state_reaches_the_model(setup, hass_ws_client):
+    """At a Hue start the scenes' states can come after the light's: a scene on a target's device
+    is followed before it has a state, and its arrival rebuilds the model."""
+    hass = setup.hass
+    sofa, (daylight,) = hue_group(hass, "Sofa nook", "zone", "sofa_nook", [("sofa_daylight", True)])
+    attrs = dict(hass.states.get(daylight).attributes)
+    hass.states.async_remove(daylight)  # registered, no state yet
+    await go_online(setup)
+    await later(hass, 1)
+    client = await hass_ws_client(hass)
+    msg = await ws(client, type="domosenso_knob/settings/update", entry_id=setup.entry.entry_id,
+                   patch={"areas": {setup.lounge.id: {"zones": [sofa]}}})
+    assert msg["success"], msg
+    assert setup.knob.last("set_model")["light"]["targets"][1]["on_scene"] is None
+    hass.states.async_set(daylight, "unknown", attrs)
+    await hass.async_block_till_done()
+    await later(hass, 1)
+    assert setup.knob.last("set_model")["light"]["targets"][1]["on_scene"] == daylight
+
+
+async def test_ws_settings_knob_area_light(setup, hass_ws_client):
+    """The room's own light, as the model's first target: chosen_light, hidden by the views setting."""
+    hass = setup.hass
+    client = await hass_ws_client(hass)
+    msg = await ws(client, type="domosenso_knob/settings", entry_id=setup.entry.entry_id)
+    assert msg["result"]["knob_area"]["light"] == LAMP
+    msg = await ws(client, type="domosenso_knob/settings/update", entry_id=setup.entry.entry_id,
+                   patch={"areas": {setup.lounge.id: {"views": ["media"]}}})
+    assert msg["success"], msg
+    msg = await ws(client, type="domosenso_knob/settings", entry_id=setup.entry.entry_id)
+    assert msg["result"]["knob_area"]["light"] is None

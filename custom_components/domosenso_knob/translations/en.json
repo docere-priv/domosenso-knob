@@ -44,7 +44,7 @@
         "name": "Start view",
         "state": {
           "last": "Last used",
-          "_home": "Overview"
+          "launcher": "Launcher"
         }
       }
     }

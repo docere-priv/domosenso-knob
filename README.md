@@ -2,10 +2,12 @@
 
 A Home Assistant custom integration (`domosenso_knob`) that drives the Domosenso **knob**: a
 handheld round controller (Guition JC3636K718C, ESP32-S3, 1.8" round touch display, a detent knob,
-an LED ring, haptics) running fixed ESPHome firmware. The firmware knows kinds of view (the
-overview, Media, Light, Climate & air, a menu, a wheel, quick actions); this integration tells it
-which rooms, players, lights, scenes, sensors and quick actions the home has, and turns the knob's
-events into service calls. A new room needs no firmware build.
+an LED ring, haptics) running fixed ESPHome firmware. The knob is a remote for the room its Home
+Assistant device is assigned to: a launcher with that room's apps (Shortcuts, Media, Light, Room,
+and Home for the apartment and the other rooms). This integration tells the firmware what the room
+has (its player, light, scenes, sensors and quick actions) and what Home summarises, and turns the
+knob's events into service calls. A new room needs no firmware build; a knob in no area shows Home
+only and asks to be assigned to an area.
 
 The firmware is the `knob` component of the [Domosenso catalog](https://github.com/zerostorypoints/domosenso)
 ([its README](https://github.com/zerostorypoints/domosenso/blob/main/components/knob/README.md):
@@ -22,6 +24,7 @@ the board, the first flash, using the knob). The protocol between the two is spe
   | domosenso_knob | protocol | knob (catalog component) |
   |---|---|---|
   | 0.1.0 | v1 | 0.1.0 |
+  | unreleased | v2 (the knob's room) | unreleased |
 
   On a mismatch the knob shows "Update the integration".
 
@@ -65,18 +68,19 @@ after the device, so a knob in an area may get the area's name in front):
 | `number.<knob>_active_brightness` | backlight level when in use (translation key `active_level`) | 10-100 % | 40 |
 | `number.<knob>_volume_step` | volume change per detent | 1-20 % | 1 |
 | `number.<knob>_brightness_step` | brightness change per detent | 1-25 % | 5 |
-| `select.<knob>_start_view` | the screen after a wake: `last` (last used), `_home` (overview), `mode:rooms`, `mode:climate`, `mode:media`, `mode:lights`, or a room's view `<area>/<view>` | | `last` |
+| `select.<knob>_start_view` | the screen after a wake: `last` (last used), `launcher`, or an app the room has: `app:shortcuts`, `app:media`, `app:light`, `app:room` (when the room has Climate & air readings), `app:home`. A v1 value (`_home`, `mode:*`, `<area>/<view>`) reads as `last` | | `last` |
 
 The screen has three states: active, dimmed after `dim_after`, off after `off_after` (the knob sends
 `off_after_s` in `knob_set_settings`, an additive key of protocol v1). The radar link switches the
 screen on and off on its own, independent of these timers.
 
 After `wifi_off_after` the knob switches its Wi-Fi off (`wifi_off_after_min` in
-`knob_set_settings`). While it is off the knob's entities are unavailable in Home Assistant; that is
-normal, not an error, and the integration logs one info line per disconnect. On wake the knob
-reconnects when Home Assistant notices it again (usually seconds; Home Assistant backs off up to a
-minute) and the integration's connect sequence sends the model, the
-settings and the values again. The radar link cannot wake a knob whose Wi-Fi is off.
+`knob_set_settings`). While it is off Home Assistant cannot reach the knob; its entities stay
+available (the firmware's `deep_sleep` component tells HA's ESPHome integration to expect the
+absence), so that is normal, not an error. On wake the knob reconnects when Home Assistant notices
+it again (usually seconds; Home Assistant backs off up to a minute) and says `hello`; the
+integration detects the reconnect by that `hello` and sends the model, the settings and the values
+again. The radar link cannot wake a knob whose Wi-Fi is off.
 
 ### Per-room settings, quick actions and the radar link
 
@@ -85,23 +89,32 @@ per Home Assistant area plus the apartment's quick actions and the radar link:
 
 ```json
 {"areas": {"<area_id>": {"visible": true, "position": 0, "views": ["media", "light", "climate"],
-                         "media_player": null, "scenes": null, "actions": []}},
+                         "media_player": null, "scenes": null, "actions": [],
+                         "zones": [], "on_scenes": {}}},
  "home_actions": [], "radar": {"enabled": false, "entity_id": null}}
 ```
 
-- `views` decides what the knob offers in the room **and whether the room is in the menu's modes**:
-  without `media` it is not in Media, without `light` not in Lights, without `climate` not in
-  Climate & air; an area with no view is hidden.
+- `views` decides what the knob offers of the room: without `media` the room has no Media app,
+  without `light` no Light app, without `climate` no Room app; Home's summary of the room shows
+  the same parts. An area with no view, or not visible, is left out of Home (the knob's own room
+  stays its room).
 - `media_player: null` is the default player (the rooms sensor's, else the area's); `scenes: null`
   (or an empty list) is all the area's scenes in the default order, up to 24. A chosen player that
   Home Assistant no longer has falls back to the default; a favourite scene that is gone is left
   out of the list, and only when all of them are gone are all the area's scenes used. A quick action
   or a radar sensor that is gone is not used. Each gone entity is warned about once in the log; the
   store keeps the choice for when it comes back.
+- `zones` lists the lights the Light app offers after the room's own light, in order (a Hue zone
+  is a light group); up to 6 targets in all reach the knob, each with up to 24 scenes (a zone's are
+  its Hue group's). A tap "on" activates the target's scene in `on_scenes` (`{light: scene}`, a patch
+  merges into it, `null` removes one), else its Hue smart scene (the time-of-day scene of its Hue
+  group, such as "Natural light"), else turns the light on as it was. A gone zone is left out; a gone
+  `on_scenes` scene falls back to the smart scene.
 - A quick action is `{entity_id, label, icon, confirm}`: one of your own `automation`, `script`,
   `scene`, `button` or `input_button` entities; an automation is started with
-  `automation.trigger` and keeps its conditions. Up to 12 per list reach the knob. The icon is kept
-  and sent, but the knob does not draw it yet.
+  `automation.trigger` and keeps its conditions. Up to 12 per list reach the knob. The knob draws
+  the icon when it is in its MDI subset (`knob_icons.json`, a copy of the catalog's
+  `components/knob/icons.yaml`); any other icon draws as the generic `mdi:gesture-tap`.
 - The radar link switches the knob's screen on when a presence sensor turns on and off when it
   turns off; an unavailable or unknown sensor never switches it off. Without it the screen only
   dims.
@@ -120,9 +133,13 @@ it, the one loaded knob; with two knobs, one card per `entry_id`) and `lang`.
 
 Two commands, for admins only:
 
-- `domosenso_knob/settings` `{entry_id}` returns `{settings, areas, players, scenes,
-  actions_available, radar_candidates}`: the stored settings and the choices (areas and what each
-  has, players, each area's scenes, the entities a quick action can start, presence sensors).
+- `domosenso_knob/settings` `{entry_id}` returns `{settings, knob_area, areas, players, scenes,
+  actions_available, lights, scenes_by_light, on_scene_defaults, radar_candidates, icons}`: the
+  stored settings, the knob's room (`{id, name, light}` of its device's area, `light` its own light or `null`; `null` when it has none) and
+  the choices (areas and what each has, players, each area's scenes, the entities a quick action can
+  start, every light for `zones`, the scenes each light can offer for `on_scenes`
+  (`{light: [{id, label}]}`: the room's light its room's scenes, any other its Hue group's), each
+  light's smart scene (`{light: scene}`), presence sensors, the MDI names the knob draws).
 - `domosenso_knob/settings/update` `{entry_id, patch}` deep-merges a patch (objects merge, lists
   are replaced, `null` puts a setting back to its default) and returns `{settings}`.
 
@@ -167,35 +184,54 @@ without helpers they are null and the knob shows no colours.
 | the person | the knob sends (`esphome.knob_input`) | the integration calls |
 |---|---|---|
 | turns on Media | `turn`, the new volume 0-100 | `media_player.volume_set` |
-| turns on Light | `turn`, the new brightness 0-100 | `light.turn_on` `brightness_pct`; a light group: only its members that are on, by the same change, so a scene keeps its balance |
+| turns on Light | `turn`, `target` the light target's entity id, the new brightness 0-100 | `light.turn_on` `brightness_pct`; a light group: only its members that are on, by the same change, so a scene keeps its balance |
+| taps Light | `tap` `toggle:<light>` | on: `light.turn_off`; off: `scene.turn_on` of the target's `on_scene`, else `light.turn_on` (its last state) |
 | taps a Media button | `tap` `play`, `next` or `prev` | `media_play_pause`, `media_next_track`, `media_previous_track` |
 | picks an input on the wheel | `action` `source:<name>` | `media_player.select_source` (an input the player no longer has is refused) |
-| picks a scene on the wheel | `action` `scene.<id>` | `scene.turn_on` |
+| picks a scene on the wheel | `action` `scene.<id>` (a scene of any light target) | `scene.turn_on` |
 | runs a quick action | `action` `<entity id>` | `automation.trigger`, `script.turn_on`, `scene.turn_on`, `button.press`, `input_button.press` |
 | moves to a room or a view | `focus` | none; the integration pushes that view's values |
+| (the knob connects to Home Assistant) | `hello`, `target` its protocol version (`"2"`), `area` and `view` empty | none; the integration sends model, settings and values again |
 
-The Media mode stands for the room whose player plays, else the last one the knob used for media,
-else the first; it stays on the room it shows while that room plays. The last media room is kept
-in memory only, so a restart of Home Assistant or a reload forgets it.
+Every call is the knob's room's: Media is the room's own player (the area's `media_player`
+setting, else its default), even while another room plays; an event for another area calls
+nothing. Shortcuts are the room's quick actions, then the apartment's.
 
-## Protocol v1
+## Protocol v2
 
-Specified in the catalog as [SPEC-059](https://github.com/zerostorypoints/domosenso/blob/main/.ai/specs/SPEC-059-2026-11-28-knob.md)
-("The protocol, version 1"): four ESPHome actions down (`knob_set_model`, `knob_set_values`,
-`knob_set_settings`, `knob_set_screen`), one event up (`esphome.knob_input` with
-`{knob, area, view, kind, target, value}`). Within v1 keys are only added; the knob ignores what
-it does not know.
+Protocol v1 is specified in the catalog as
+[SPEC-059](https://github.com/zerostorypoints/domosenso/blob/main/.ai/specs/SPEC-059-2026-11-28-knob.md);
+v2 keeps its transport and changes the model to the knob's room: four ESPHome actions down
+(`knob_set_model`, `knob_set_values`, `knob_set_settings`, `knob_set_screen`), one event up
+(`esphome.knob_input` with
+`{knob, area, view, kind, target, value}`; `kind` is `turn`, `tap`, `action`, `focus` or
+`hello`). The knob says `hello` once on every Home Assistant connection (a reboot, a Wi-Fi-off
+wake, a dropped connection), and again 5 s later and every 30 s while it has no model (at most
+10 times); each hello gets model, settings and values for the start view, hellos within 2 s of each
+other count once. HA's ESPHome integration keeps a knob with deep sleep available across a
+disconnect, so its entities alone do not show a reconnect; the integration still also connects
+when they come back from unavailable (older firmware without `hello`). The model is
+`{v: 2, lang, strings, room: {id, label, climate} | null, apps, media?, sound?, light?, shortcuts?, home}`
+(`light`: `{targets: [{entity, label, scenes: [{id, label}], on_scene}]}`, the room's light named by
+the room, then its zones; its values `{targets: [{on, brightness, scene}]}` in the same order):
+`apps` in the launcher's order (`shortcuts`, `media`, `light`, `home`), only those with something
+behind them; `home` the overview (`_home`) then the other rooms with something to summarise. The
+room's `launcher` values bundle its summary with its player's and light's values; `carousel`
+values are a room's summary, `_home` the overview.
 
-Limits: 16 carousel entries, 16 climate rooms, 16 light rooms, 12 quick actions per list, 24 scenes
-and 8 sources per area, 48 characters per label (a source name travels whole, for
-`select_source`; the knob cuts it for display), a model of at most 32768 bytes as sent. Above 24576
-bytes the integration warns; above 32768 it cuts scenes per area, then sources, until the model
-fits, and logs the cut once. Values are sent only when they differ from the last ones the knob got.
+Limits: 12 shortcuts per list (24 in all), 16 Home entries, 6 light targets with 24 scenes each, 8 sources, 48
+characters per label (a source name travels whole, for `select_source`; the knob cuts it for
+display), a model of at most 32768 bytes as sent. Above 24576 bytes the integration warns; above
+32768 it cuts scenes, then sources, until the model fits, and logs the cut once. Values are sent
+only when they differ from the last ones the knob got.
 
 ## Troubleshooting
 
-- **"Waiting for Home Assistant"** on the knob: the integration is not added for this knob, or no
-  area has a player, a light or a climate sensor (or every area's views are off).
+- **"Waiting for Home Assistant"** on the knob: the integration is not added for this knob, or it
+  runs a release older than the knob's `hello` (the knob then waits after a reboot until the
+  integration is reloaded).
+- **"Assign the knob to an area in Home Assistant"**: the knob's device has no area; set one on
+  the device page and the knob rebuilds for that room.
 - **"Update the integration"**: install the release that pairs with the knob's firmware (table
   above).
 - **A turn in Media moves the wrong player**: the area holds several players, or the player has no

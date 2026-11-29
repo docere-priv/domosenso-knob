@@ -24,7 +24,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     from .const import DOMAIN  # noqa: PLC0415
     from .coordinator import KnobCoordinator  # noqa: PLC0415
-    from .websocket import async_register  # noqa: PLC0415
+    from .websocket import async_register, load_icons  # noqa: PLC0415
 
     coordinator = KnobCoordinator(hass, entry)
     if coordinator.device is None:
@@ -33,6 +33,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await coordinator.async_start()
     entry.runtime_data = coordinator
     domain_data = hass.data.setdefault(DOMAIN, {})
+    if "icons" not in domain_data:
+        domain_data["icons"] = await hass.async_add_executor_job(load_icons)
     if not domain_data.get("websocket"):
         domain_data["websocket"] = True
         async_register(hass)

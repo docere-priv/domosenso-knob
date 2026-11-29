@@ -140,3 +140,15 @@ def test_launcher_values_include_overview(home):
     launcher = values(home, "living_room", "launcher")
     overview = values(home, "_home", "overview")
     assert launcher["overview"] == overview["overview"]
+
+
+def test_values_air_equals_climate(home):
+    """`air`, the Room app's second subpage (Air quality), is answered with the climate values."""
+    rooms = (dict(home.rooms[0], climate={"temperature": "sensor.t"}, air={"co2": "sensor.c"}),) + home.rooms[1:]
+    snap = replace(home, rooms=rooms, states={**home.states,
+        "sensor.t": EntityState("21.5", {}), "sensor.c": EntityState("900", {})})
+    model = build_model(snap, KnobSettings(), "en", room="living_room")
+    air = build_values(snap, model, "living_room", "air")
+    climate = build_values(snap, model, "living_room", "climate")
+    assert air == {**climate, "view": "air"}
+    assert air["climate"]["co2"] == 900 and air["climate"]["temp"] == 21.5

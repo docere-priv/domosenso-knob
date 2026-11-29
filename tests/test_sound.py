@@ -79,17 +79,19 @@ def test_sound_values_dbfs_without_offset():
     assert sound_values(snap)["unit"] == "dBFS"
 
 
-def test_sound_dbfs_when_not_calibrated():
-    """An offset that is only an estimate (the board's calibrated flag off) is not added."""
-    snap = den(calibrated="off")
-    assert model_of(snap)["sound"] == {"entity": LEVEL, "offset": None, "unit": "dBFS"}
-    assert sound_values(snap, samples=[-40.0]) == {
-        "now": -32.0, "min": -40.0, "avg": -36.0, "max": -32.0, "unit": "dBFS", "online": True}
-    snap = den(calibrated="on")
-    assert model_of(snap)["sound"]["unit"] == "dB"
-    assert sound_values(snap)["now"] == 62.0
-    # A flag without a state of its own (unavailable) is not on.
-    assert model_of(den(calibrated="unavailable"))["sound"]["unit"] == "dBFS"
+def test_sound_db_whether_calibrated_or_not():
+    """dB SPL as the Ramka shows it: the offset applies whenever it is a number, an estimate
+    (the board's calibrated flag off) too."""
+    for flag in ("off", "on", "unavailable", None):
+        snap = den(calibrated=flag, offset_attrs={"component": "audio-sensor", "area": "Den", "calibrated": False})
+        assert model_of(snap)["sound"] == {"entity": LEVEL, "offset": OFFSET, "unit": "dB"}
+        assert sound_values(snap, samples=[-40.0]) == {
+            "now": 62.0, "min": 54.0, "avg": 58.0, "max": 62.0, "unit": "dB", "online": True}
+    # No number from the offset: dBFS, nothing added.
+    for text in ("unknown", "unavailable", "nan"):
+        snap = den(offset=text, calibrated="on")
+        assert model_of(snap)["sound"] == {"entity": LEVEL, "offset": None, "unit": "dBFS"}
+        assert sound_values(snap)["now"] == -32.0
 
 
 def test_sound_unavailable_offline():
@@ -207,15 +209,17 @@ async def test_no_sound_without_board(hass):
 
 
 
-async def test_sound_unit_follows_calibration_flag(hass):
-    """The board's calibrated flag switches model and values between dBFS and dB together."""
+async def test_sound_unit_follows_offset_number(hass):
+    """The offset's number, not the calibrated flag, switches model and values between dBFS and dB
+    together."""
     flag = "input_boolean.lounge_spl_calibrated"
 
-    def board_uncalibrated(hass_, entry, device):
+    def board_without_offset(hass_, entry, device):
         add_board(hass_, entry, device)
+        hass_.states.async_set(BOARD_OFFSET, "unavailable", {"component": "audio-sensor", "area": "Lounge"})
         hass_.states.async_set(flag, "off")
 
-    ctx = await make_setup(hass, before=board_uncalibrated)
+    ctx = await make_setup(hass, before=board_without_offset)
     await go_online(ctx)
     assert ctx.knob.last("set_model")["sound"] == {"entity": BOARD_LEVEL, "offset": None, "unit": "dBFS"}
     await focus(ctx, ctx.lounge.id, "sound")
@@ -223,16 +227,26 @@ async def test_sound_unit_follows_calibration_flag(hass):
     assert (sound["now"], sound["unit"]) == (-40.0, "dBFS")
     ctx.knob.clear()
 
-    hass.states.async_set(flag, "on")
+    hass.states.async_set(BOARD_OFFSET, "95.0", {"component": "audio-sensor", "area": "Lounge", "calibrated": False})
     await hass.async_block_till_done()
     await later(hass, 1)
     assert ctx.knob.kinds() == ["set_model", "set_values"]
     assert ctx.knob.last("set_model")["sound"] == {"entity": BOARD_LEVEL, "offset": BOARD_OFFSET, "unit": "dB"}
     sound = ctx.knob.last("set_values")["sound"]
-    assert (sound["now"], sound["unit"]) == (50.0, "dB")
+    assert (sound["now"], sound["unit"]) == (55.0, "dB")
     ctx.knob.clear()
 
+    # The flag says nothing about the unit.
+    hass.states.async_set(flag, "on")
+    await hass.async_block_till_done()
+    await later(hass, 1)
+    assert "set_model" not in ctx.knob.kinds()
     hass.states.async_set(flag, "off")
+    await hass.async_block_till_done()
+    await later(hass, 1)
+    assert "set_model" not in ctx.knob.kinds()
+
+    hass.states.async_set(BOARD_OFFSET, "unknown", {"component": "audio-sensor", "area": "Lounge"})
     await hass.async_block_till_done()
     await later(hass, 1)
     assert ctx.knob.last("set_model")["sound"]["unit"] == "dBFS"

@@ -44,8 +44,7 @@ from .const import (
 from .dispatch import event_to_calls
 from .model import (
     GONE, Area, EntityState, KnobSettings, QuickAction, Snapshot, area_name, area_parts, area_player, area_scenes,
-    build_model, chosen_light, climate_sensors, comfort_room, ordered_area_ids, sound_sensors,
-    calibration_flag)
+    build_model, chosen_light, climate_sensors, comfort_room, ordered_area_ids, sound_sensors)
 from .store import ACTION_DOMAINS, DEFAULTS, KnobStore, resolve, store_entities
 from .values import build_values
 
@@ -366,7 +365,7 @@ class KnobCoordinator:
         # The knob's room's sound level: its rolling window, and its own listener.
         self._sound = SoundWindow()
         self._unsub_sound: Callable[[], None] | None = None
-        self._sound_unit_entities: set[str] = set()  # the offset and its calibrated flag
+        self._sound_unit_entities: set[str] = set()  # the room's board's offset sensor
         self._seeding = False  # a recorder read is under way
         self._send_lock = asyncio.Lock()
         self._values_debouncer = Debouncer(hass, _LOGGER, cooldown=DEBOUNCE_S, immediate=False,
@@ -559,15 +558,15 @@ class KnobCoordinator:
         self._unsub_models = async_track_state_change_event(self.hass, sorted(wanted), self._on_model_state)
 
     def _sound_offset(self) -> set[str]:
-        """The offset sensor of the room's board and its calibrated flag, even while the model
-        leaves the offset out (no number, not calibrated): any change of either can switch the
-        unit between dBFS and dB SPL, so it rebuilds the model (_on_model_state)."""
+        """The offset sensor of the room's board, even while the model leaves it out (no number):
+        any change of it can switch the unit between dBFS and dB SPL, so it rebuilds the model
+        (_on_model_state)."""
         room = (self.model.get("room") or {}).get("id")
         if "sound" not in self.model or not room:
             self._sound_unit_entities = set()
             return set()
         found = sound_sensors(self._snapshot(), room)
-        self._sound_unit_entities = {found[1], calibration_flag(found[1])} if found and found[1] else set()
+        self._sound_unit_entities = {found[1]} if found and found[1] else set()
         return self._sound_unit_entities
 
     def _track_sound(self) -> None:
@@ -802,6 +801,7 @@ class KnobCoordinator:
             return (area, view)
         if area == room:
             needs = {"media": "media" in model, "light": "light" in model, "climate": model["room"]["climate"],
+                     "air": model["room"]["climate"],
                      SOUND_VIEW: "sound" in model}
             if needs.get(view, True):
                 return (area, view)

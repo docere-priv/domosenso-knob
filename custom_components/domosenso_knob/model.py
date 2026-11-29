@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .const import (
-    APPS, AUDIO_CALIBRATED, AUDIO_COMPONENT, AUDIO_NODE_PREFIX, AUDIO_OFFSET, CLIMATE_DEVICE_CLASSES, CLIMATE_READINGS, HOME_ID, MAX_ACTIONS, MAX_HOME, MAX_LABEL, MAX_MODEL_BYTES,
+    APPS, AUDIO_COMPONENT, AUDIO_NODE_PREFIX, AUDIO_OFFSET, CLIMATE_DEVICE_CLASSES, CLIMATE_READINGS, HOME_ID, MAX_ACTIONS, MAX_HOME, MAX_LABEL, MAX_MODEL_BYTES,
     MAX_SCENES, MAX_SHORTCUTS, MAX_SOURCES, MODEL_WARN_BYTES, PROTOCOL_VERSION, STRINGS, VIEWS)
 
 _LOGGER = logging.getLogger(__name__)
@@ -333,21 +333,11 @@ def sound_sensors(snapshot: Snapshot, area_id: str) -> tuple[str, str | None] | 
     return board["level"], offset
 
 
-def calibration_flag(offset: str) -> str:
-    """The board's calibrated flag, named by the offset sensor's prefix."""
-    prefix = offset.removeprefix("sensor.").removesuffix("_spl_offset")
-    return AUDIO_CALIBRATED.format(prefix=prefix)
-
-
 def spl_offset(snapshot: Snapshot, offset: str | None) -> str | None:
-    """The offset sensor when it turns dBFS into dB SPL: it has a number and the board's calibrated
-    flag is on, or the board has no flag. None: the knob shows dBFS."""
-    if not offset or not _is_number(snapshot.states.get(offset)):
-        return None
-    flag = calibration_flag(offset)
-    if flag in snapshot.states and snapshot.states[flag].state != "on":
-        return None
-    return offset
+    """The offset sensor when it turns dBFS into dB SPL: whenever it has a finite number, calibrated
+    or an estimate (the board's `<prefix>_spl_calibrated` off), as the Ramka shows it. None: the
+    knob shows dBFS."""
+    return offset if offset and _is_number(snapshot.states.get(offset)) else None
 
 
 def area_sound(snapshot: Snapshot, area_id: str) -> dict | None:

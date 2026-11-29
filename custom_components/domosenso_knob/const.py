@@ -149,9 +149,6 @@ AUDIO_LEVEL_UNIQUE_SUFFIX = "-sensor-sound_level"
 AUDIO_NODE_PREFIX = "audio-sensor-"
 AUDIO_COMPONENT = "audio-sensor"
 AUDIO_OFFSET = "sensor.{prefix}_spl_offset"
-# The board's flag: on = the offset is calibrated against a reference, off = an estimate. dB SPL only
-# while it is on (or the board has no flag); otherwise the knob shows the board's dBFS.
-AUDIO_CALIBRATED = "input_boolean.{prefix}_spl_calibrated"
 SOUND_VIEW = "sound"
 # The sound view's min, avg and max: the level's samples of the last 15 minutes, rolling.
 SOUND_WINDOW_S = 15 * 60

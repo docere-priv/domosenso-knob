@@ -263,3 +263,9 @@ async def test_area_change_rebuilds_model(hass, custom):
     ("en", "Connect the charger"), ("de", "Ladegerät anschließen"), ("pl", "Podłącz ładowarkę")])
 def test_battery_empty_string(lang, text):
     assert build_model(home(), SETTINGS, lang, room="living_room")["strings"]["battery_empty"] == text
+
+
+@pytest.mark.parametrize(("lang", "text"), [("en", "zones on"), ("de", "Zonen an"), ("pl", "strefy wł.")])
+def test_zones_on_string(lang, text):
+    # The knob writes "+N " before it (knob_ui.cpp: "+%d " + zones_on), so no placeholder.
+    assert build_model(home(), SETTINGS, lang, room="living_room")["strings"]["zones_on"] == text

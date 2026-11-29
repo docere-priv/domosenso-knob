@@ -75,11 +75,12 @@ The screen has three states: active, dimmed after `dim_after`, off after `off_af
 screen on and off on its own, independent of these timers.
 
 After `wifi_off_after` the knob switches its Wi-Fi off (`wifi_off_after_min` in
-`knob_set_settings`). While it is off the knob's entities are unavailable in Home Assistant; that is
-normal, not an error, and the integration logs one info line per disconnect. On wake the knob
-reconnects when Home Assistant notices it again (usually seconds; Home Assistant backs off up to a
-minute) and the integration's connect sequence sends the model, the
-settings and the values again. The radar link cannot wake a knob whose Wi-Fi is off.
+`knob_set_settings`). While it is off Home Assistant cannot reach the knob; its entities stay
+available (the firmware's `deep_sleep` component tells HA's ESPHome integration to expect the
+absence), so that is normal, not an error. On wake the knob reconnects when Home Assistant notices
+it again (usually seconds; Home Assistant backs off up to a minute) and says `hello`; the
+integration detects the reconnect by that `hello` and sends the model, the settings and the values
+again. The radar link cannot wake a knob whose Wi-Fi is off.
 
 ### Per-room settings, quick actions and the radar link
 

@@ -83,6 +83,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "sound_min": "min", "sound_avg": "avg", "sound_max": "max",
         # The screen when the battery is empty.
         "battery_empty": "Connect the charger",
+        # The Light preview's "+N zones on": the knob writes "+N " before this text.
+        "zones_on": "zones on",
     },
     "de": {
         "apartment": "Wohnung", "media": "Medien", "light": "Licht", "scenes": "Szenen",
@@ -98,6 +100,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "sound_min": "min", "sound_avg": "Ø", "sound_max": "max",
         # The screen when the battery is empty.
         "battery_empty": "Ladegerät anschließen",
+        "zones_on": "Zonen an",
     },
     "pl": {
         "apartment": "Mieszkanie", "media": "Multimedia", "light": "Światło", "scenes": "Sceny",
@@ -114,6 +117,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "sound_min": "min", "sound_avg": "śr.", "sound_max": "maks.",
         # The screen when the battery is empty.
         "battery_empty": "Podłącz ładowarkę",
+        "zones_on": "strefy wł.",
     },
 }
 

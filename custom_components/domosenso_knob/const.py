@@ -30,6 +30,13 @@ ACTION_SET_MODEL = "knob_set_model"      # variable: model (JSON)
 ACTION_SET_VALUES = "knob_set_values"    # variable: values (JSON)
 ACTION_SET_SETTINGS = "knob_set_settings"  # variable: settings (JSON)
 ACTION_SET_SCREEN = "knob_set_screen"    # variable: mode ("on" | "dim" | "off")
+# The knob's kind on every Home Assistant connection (target: its protocol version as text; area
+# and view empty): the integration sends model, settings and values again. HA's ESPHome
+# integration keeps a knob with deep sleep available across a disconnect, so its entities alone do
+# not show a reboot or a wake. Hellos this close together are one (the firmware's retries are 30 s
+# apart).
+KIND_HELLO = "hello"
+HELLO_DEBOUNCE_S = 2.0
 
 # Home's entry that shows the whole apartment.
 HOME_ID = "_home"

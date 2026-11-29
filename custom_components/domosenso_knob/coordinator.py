@@ -5,9 +5,12 @@ room (its device's area: knob_area), and pushes
 `set_model`, `set_settings` and `set_values` to the knob; it turns the knob's events into service
 calls (dispatch.py).
 
-Connection: the knob counts as connected while any of its own ESPHome entities is available (HA's
-ESPHome integration marks all of them unavailable when the API connection drops). Each change
-from not connected to connected sends set_model, set_settings, then set_values for the start view.
+Connection: the knob says `hello` on every Home Assistant connection (after a reboot, a Wi-Fi-off
+wake or a dropped connection); each hello marks it connected and sends set_model, set_settings,
+then set_values for the start view, even when it already counted as connected. The fallback: the
+knob counts as connected while any of its own ESPHome entities is available, and each change from
+not connected to connected sends the same. (A knob with deep sleep stays available in HA's ESPHome
+integration across a disconnect, so for it only the hello shows a reconnect.)
 When the actions are not registered yet (right after a Home Assistant start) it waits for
 `set_model` to be registered.
 """
@@ -36,7 +39,8 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     ACTION_SET_MODEL, ACTION_SET_SCREEN, ACTION_SET_SETTINGS, ACTION_SET_VALUES, AUDIO_LEVEL_NAME,
-    AUDIO_LEVEL_UNIQUE_SUFFIX, AUDIO_MANUFACTURER, AUDIO_MODELS, CONF_DEVICE_ID, CONF_ROOMS, SOUND_PUSH_S,
+    AUDIO_LEVEL_UNIQUE_SUFFIX, AUDIO_MANUFACTURER, AUDIO_MODELS, CONF_DEVICE_ID, CONF_ROOMS, HELLO_DEBOUNCE_S,
+    KIND_HELLO, SOUND_PUSH_S,
     SOUND_VIEW, SOUND_WINDOW_S, AIR_LIMIT, COMFORT_LIMIT, DEBOUNCE_S, DOMAIN, EVENT_INPUT, HOME_ID, HOME_VIEW, LAUNCHER_VIEW, OPT_ACTIVE_LEVEL,
     OPT_BRIGHTNESS_STEP, OPT_DIM_AFTER, OPT_DIM_LEVEL, OPT_OFF_AFTER, OPT_START_VIEW, OPT_VOLUME_STEP,
     OPT_WIFI_OFF_AFTER, POCKET_STORE_KEY, PROTOCOL_VERSION, ROOMS_ATTRIBUTE, ROOMS_ENTITY, START_LAST,
@@ -142,7 +146,7 @@ def audio_boards(hass: HomeAssistant) -> dict[str, list[dict]]:
     None when it has none enabled) and its hostname. In device registry order."""
     entities = er.async_get(hass)
     out: dict[str, list[dict]] = {}
-    for device in dr.async_get(hass).devices.values():
+    for device in dr.async_get(hass).devices:  # iterated: the mapping use is deprecated
         if (device.manufacturer != AUDIO_MANUFACTURER or device.model not in AUDIO_MODELS or not device.area_id
                 or device.disabled_by):
             continue
@@ -349,6 +353,7 @@ class KnobCoordinator:
         self.connected = False
         self._focus: tuple[str, str] = (HOME_ID, HOME_VIEW)
         self._waiting_for_actions = False
+        self._last_hello: float | None = None  # the loop time of the last hello acted on
         self._store: Mapping[str, Any] | None = None
         self._store_failure_logged = False
         self._store_subscribed = False
@@ -744,6 +749,9 @@ class KnobCoordinator:
         elif str(data.get("knob", "")).replace("-", "_") != self.node:
             return
         area, view, kind = data.get("area"), data.get("view"), data.get("kind")
+        if kind == KIND_HELLO:
+            self._on_hello(data.get("target"))
+            return
         if isinstance(area, str) and area:
             self._focus = (area, view if isinstance(view, str) else "")
         if kind == "focus":
@@ -762,6 +770,19 @@ class KnobCoordinator:
         for domain, service, service_data in event_to_calls(data, self.model, self.settings,
                                                             states=_States(self.hass)):
             self._task(self._async_call(domain, service, service_data), f"{domain}.{service}")
+
+    @callback
+    def _on_hello(self, version: Any) -> None:
+        """The knob (re)connected: everything again, connected or not before."""
+        now = self.hass.loop.time()
+        if self._last_hello is not None and now - self._last_hello < HELLO_DEBOUNCE_S:
+            _LOGGER.debug("Knob %s: hello again within %s s, ignored", self.node, HELLO_DEBOUNCE_S)
+            return
+        self._last_hello = now
+        _LOGGER.debug("Knob %s: hello (protocol v%s), sending everything", self.node, version)
+        self.connected = True
+        self._push_failure_logged = False
+        self._task(self.async_connect(), "connect")
 
     async def _async_call(self, domain: str, service: str, data: dict) -> None:
         try:

@@ -3,12 +3,16 @@
 Invented names only.
 """
 
+from unittest.mock import patch
+
 import pytest
 from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_mock_service
 
 from custom_components.domosenso_knob.const import DOMAIN, EVENT_INPUT
+from custom_components.domosenso_knob.coordinator import audio_boards
 
 from .knob_env import LAMP, NODE, SPEAKER, focus, go_offline, go_online, later, make_setup
 
@@ -306,6 +310,73 @@ async def test_coordinator_logs_each_cut_once(setup, caplog):
         await later(hass, 0.3)
     notes = [r for r in caplog.records if "firmware limit" in r.getMessage()]
     assert len(notes) == 1 and "26 cut to 24" in notes[0].getMessage()
+
+
+def hello(ctx):
+    ctx.hass.bus.async_fire(EVENT_INPUT, {"device_id": ctx.device.id, "knob": "knob-one", "area": "",
+                                          "view": "", "kind": "hello", "target": "2", "value": 0})
+
+
+async def test_hello_resends_model_when_already_connected(setup):
+    """A knob with deep sleep stays available across a reboot: only its hello shows the reconnect."""
+    await go_online(setup)
+    await focus(setup, setup.lounge.id, "media")
+    await later(setup.hass, 3)
+    setup.knob.clear()
+    hello(setup)
+    await setup.hass.async_block_till_done()
+    assert setup.knob.kinds() == ["set_model", "set_settings", "set_values"]
+    assert setup.knob.calls[0][1]["v"] == 2
+
+
+async def test_hello_connects_a_knob_whose_entities_are_unavailable(setup):
+    hello(setup)
+    await setup.hass.async_block_till_done()
+    assert setup.knob.kinds() == ["set_model", "set_settings", "set_values"]
+    assert setup.entry.runtime_data.connected
+
+
+async def test_duplicate_hello_debounced(setup):
+    await go_online(setup)
+    setup.knob.clear()
+    hello(setup)
+    await setup.hass.async_block_till_done()
+    hello(setup)  # the same connection, said twice
+    await setup.hass.async_block_till_done()
+    assert setup.knob.kinds() == ["set_model", "set_settings", "set_values"]
+    setup.knob.clear()
+    with patch.object(setup.hass.loop, "time", return_value=setup.hass.loop.time() + 2.5):
+        hello(setup)  # a retry 30 s later on the knob: a new hello
+        await setup.hass.async_block_till_done()
+    assert setup.knob.kinds() == ["set_model", "set_settings", "set_values"]
+
+
+async def test_hello_of_other_knob_is_ignored(setup):
+    await go_online(setup)
+    setup.knob.clear()
+    setup.hass.bus.async_fire(EVENT_INPUT, {"device_id": "another-device", "knob": "knob-two", "area": "",
+                                            "view": "", "kind": "hello", "target": "2", "value": 0})
+    await setup.hass.async_block_till_done()
+    assert setup.knob.calls == []
+
+
+async def test_sound_discovery_iterates_the_device_registry(setup, monkeypatch):
+    """audio_boards walks the registry by iterating it, never through the deprecated mapping
+    (`devices.values()`, `devices[id]`, `id in devices`)."""
+    hass = setup.hass
+    board_entry = MockConfigEntry(domain="esphome", data={"device_name": "audio-den"}, unique_id="11:22:33:44:55:66")
+    board_entry.add_to_hass(hass)
+    board = dr.async_get(hass).async_get_or_create(
+        config_entry_id=board_entry.entry_id, connections={(dr.CONNECTION_NETWORK_MAC, "11:22:33:44:55:66")},
+        name="Audio den", manufacturer="domosenso", model="audio-sensor")
+    dr.async_get(hass).async_update_device(board.id, area_id=setup.lounge.id)
+    used: list[str] = []
+    monkeypatch.setattr(dr._DeprecatedDeviceRegistryItemsView, "_report_deprecated_use",
+                        lambda self: used.append("mapping"))
+    assert audio_boards(hass) == {setup.lounge.id: [{"level": None, "node": "audio-den"}]}
+    await go_online(setup)
+    await later(hass, 1)
+    assert used == []
 
 
 async def test_coordinator_uses_no_deprecated_registry_access(setup, caplog):

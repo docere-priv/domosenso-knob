@@ -190,6 +190,7 @@ without helpers they are null and the knob shows no colours.
 | picks a scene on the wheel | `action` `scene.<id>` (a scene of any light target) | `scene.turn_on` |
 | runs a quick action | `action` `<entity id>` | `automation.trigger`, `script.turn_on`, `scene.turn_on`, `button.press`, `input_button.press` |
 | moves to a room or a view | `focus` | none; the integration pushes that view's values |
+| (the knob connects to Home Assistant) | `hello`, `target` its protocol version (`"2"`), `area` and `view` empty | none; the integration sends model, settings and values again |
 
 Every call is the knob's room's: Media is the room's own player (the area's `media_player`
 setting, else its default), even while another room plays; an event for another area calls
@@ -202,7 +203,13 @@ Protocol v1 is specified in the catalog as
 v2 keeps its transport and changes the model to the knob's room: four ESPHome actions down
 (`knob_set_model`, `knob_set_values`, `knob_set_settings`, `knob_set_screen`), one event up
 (`esphome.knob_input` with
-`{knob, area, view, kind, target, value}`). The model is
+`{knob, area, view, kind, target, value}`; `kind` is `turn`, `tap`, `action`, `focus` or
+`hello`). The knob says `hello` once on every Home Assistant connection (a reboot, a Wi-Fi-off
+wake, a dropped connection), and again 5 s later and every 30 s while it has no model (at most
+10 times); each hello gets model, settings and values for the start view, hellos within 2 s of each
+other count once. HA's ESPHome integration keeps a knob with deep sleep available across a
+disconnect, so its entities alone do not show a reconnect; the integration still also connects
+when they come back from unavailable (older firmware without `hello`). The model is
 `{v: 2, lang, strings, room: {id, label, climate} | null, apps, media?, sound?, light?, shortcuts?, home}`
 (`light`: `{targets: [{entity, label, scenes: [{id, label}], on_scene}]}`, the room's light named by
 the room, then its zones; its values `{targets: [{on, brightness, scene}]}` in the same order):
@@ -219,7 +226,9 @@ only when they differ from the last ones the knob got.
 
 ## Troubleshooting
 
-- **"Waiting for Home Assistant"** on the knob: the integration is not added for this knob.
+- **"Waiting for Home Assistant"** on the knob: the integration is not added for this knob, or it
+  runs a release older than the knob's `hello` (the knob then waits after a reboot until the
+  integration is reloaded).
 - **"Assign the knob to an area in Home Assistant"**: the knob's device has no area; set one on
   the device page and the knob rebuilds for that room.
 - **"Update the integration"**: install the release that pairs with the knob's firmware (table

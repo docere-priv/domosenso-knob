@@ -950,7 +950,10 @@ class KnobCoordinator:
             if found := smart_scene(snapshot, light):
                 on_scene_defaults[light] = found
         return {
-            "knob_area": {"id": room, "name": area_name(snapshot, room, lang)} if room else None,
+            # `light`: the room's own light, the model's first light target (chosen_light, the home
+            # inputs' lights included), None when it has none or its views hide Light.
+            "knob_area": {"id": room, "name": area_name(snapshot, room, lang),
+                          "light": area_parts(snapshot, room)["light"]} if room else None,
             "areas": areas,
             "players": [e for e in ids if e.startswith("media_player.")],
             "scenes": scenes,

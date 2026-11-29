@@ -134,7 +134,7 @@ Two commands, for admins only:
 
 - `domosenso_knob/settings` `{entry_id}` returns `{settings, knob_area, areas, players, scenes,
   actions_available, lights, scenes_by_light, on_scene_defaults, radar_candidates, icons}`: the
-  stored settings, the knob's room (`{id, name}` of its device's area, `null` when it has none) and
+  stored settings, the knob's room (`{id, name, light}` of its device's area, `light` its own light or `null`; `null` when it has none) and
   the choices (areas and what each has, players, each area's scenes, the entities a quick action can
   start, every light for `zones`, the scenes each light can offer for `on_scenes`
   (`{light: [{id, label}]}`: the room's light its room's scenes, any other its Hue group's), each

@@ -247,7 +247,7 @@ async def test_ws_settings_knob_area_and_icons(hass, hass_ws_client):
     msg = await ws(client, type="domosenso_knob/settings", entry_id=setup.entry.entry_id)
     assert msg["success"], msg
     result = msg["result"]
-    assert result["knob_area"] == {"id": setup.lounge.id, "name": "Lounge"}
+    assert result["knob_area"] == {"id": setup.lounge.id, "name": "Lounge", "light": LAMP}
     # The icons the firmware draws (knob_icons.json, the catalog's icons.yaml): the generic one
     # first, then the launcher's apps.
     icons = result["icons"]
@@ -298,3 +298,16 @@ async def test_a_late_smart_scene_state_reaches_the_model(setup, hass_ws_client)
     await hass.async_block_till_done()
     await later(hass, 1)
     assert setup.knob.last("set_model")["light"]["targets"][1]["on_scene"] == daylight
+
+
+async def test_ws_settings_knob_area_light(setup, hass_ws_client):
+    """The room's own light, as the model's first target: chosen_light, hidden by the views setting."""
+    hass = setup.hass
+    client = await hass_ws_client(hass)
+    msg = await ws(client, type="domosenso_knob/settings", entry_id=setup.entry.entry_id)
+    assert msg["result"]["knob_area"]["light"] == LAMP
+    msg = await ws(client, type="domosenso_knob/settings/update", entry_id=setup.entry.entry_id,
+                   patch={"areas": {setup.lounge.id: {"views": ["media"]}}})
+    assert msg["success"], msg
+    msg = await ws(client, type="domosenso_knob/settings", entry_id=setup.entry.entry_id)
+    assert msg["result"]["knob_area"]["light"] is None

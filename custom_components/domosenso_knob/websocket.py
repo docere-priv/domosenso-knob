@@ -5,7 +5,7 @@
   settings and what the card can offer (`lights`: the light entities a room's `zones` may name;
   `scenes_by_light`: {light: [{id, label}]} the scenes an `on_scenes` entry may pick for it;
   `on_scene_defaults`: {light: scene} its Hue smart scene, used when no `on_scenes` entry is set);
-  `knob_area` is the knob's room ({id, name}, None when its device has no area), `icons` the MDI
+  `knob_area` is the knob's room ({id, name, light: its own light or None}, None when its device has no area), `icons` the MDI
   names the firmware draws (knob_icons.json, read once in an executor job at setup, see load_icons; a copy of the catalog's components/knob/icons.yaml;
   any other icon draws as the generic mdi:gesture-tap);
 - `domosenso_knob/settings/update` {entry_id, patch} -> {settings}: a deep merge into the store

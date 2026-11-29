@@ -10,7 +10,7 @@ events into service calls. A new room needs no firmware build.
 The firmware is the `knob` component of the [Domosenso catalog](https://github.com/zerostorypoints/domosenso)
 ([its README](https://github.com/zerostorypoints/domosenso/blob/main/components/knob/README.md):
 the board, the first flash, using the knob). The protocol between the two is specified there as
-[SPEC-058](https://github.com/zerostorypoints/domosenso/blob/main/.ai/specs/SPEC-058-2026-11-28-knob.md).
+[SPEC-059](https://github.com/zerostorypoints/domosenso/blob/main/.ai/specs/SPEC-059-2026-11-28-knob.md).
 
 ## Requirements
 
@@ -180,7 +180,7 @@ in memory only, so a restart of Home Assistant or a reload forgets it.
 
 ## Protocol v1
 
-Specified in the catalog as [SPEC-058](https://github.com/zerostorypoints/domosenso/blob/main/.ai/specs/SPEC-058-2026-11-28-knob.md)
+Specified in the catalog as [SPEC-059](https://github.com/zerostorypoints/domosenso/blob/main/.ai/specs/SPEC-059-2026-11-28-knob.md)
 ("The protocol, version 1"): four ESPHome actions down (`knob_set_model`, `knob_set_values`,
 `knob_set_settings`, `knob_set_screen`), one event up (`esphome.knob_input` with
 `{knob, area, view, kind, target, value}`). Within v1 keys are only added; the knob ignores what

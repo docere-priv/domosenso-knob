@@ -17,7 +17,7 @@ import asyncio
 import copy
 import json
 import logging
-from bisect import insort
+import math
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import replace
@@ -155,48 +155,58 @@ def audio_boards(hass: HomeAssistant) -> dict[str, list[dict]]:
 
 
 class SoundWindow:
-    """The level's readings (dBFS) of the last SOUND_WINDOW_S seconds, in time order, for one
-    sensor: live state changes plus the recorder's history (seed)."""
+    """The level's readings (dBFS) of the last SOUND_WINDOW_S seconds, in time order, one per
+    instant, for one sensor: live state changes plus the recorder's history (seed). Readings older
+    than the span before the newest are dropped as they come in, so the window stays bounded while
+    nobody reads it."""
 
     def __init__(self, entity: str | None = None, span_s: float = SOUND_WINDOW_S) -> None:
         self.entity = entity
+        self.seeded = False  # the recorder's history has been merged (it had readings)
         self._span = timedelta(seconds=span_s)
         self._samples: deque[tuple[datetime, float]] = deque()
 
+    def __len__(self) -> int:
+        return len(self._samples)
+
     def add(self, when: datetime, value: float) -> None:
-        if self._samples and when < self._samples[-1][0]:
-            self.seed([(when, value)])
+        samples = self._samples
+        if samples and when < samples[-1][0] - self._span:
+            return  # already outside the window
+        # In time order: a live reading goes at the end; an older one (history) walks back.
+        index = len(samples)
+        while index and samples[index - 1][0] > when:
+            index -= 1
+        if index and samples[index - 1][0] == when:
             return
-        if self._samples and self._samples[-1][0] == when:
-            return
-        self._samples.append((when, value))
+        samples.insert(index, (when, value))
+        self._drop_before(samples[-1][0] - self._span)
 
-    def seed(self, samples: Iterable[tuple[datetime, float]]) -> None:
-        """Merge readings from the history: in time order, one per instant."""
-        merged = list(self._samples)
-        seen = {when for when, _ in merged}
-        for when, value in samples:
-            if when not in seen:
-                seen.add(when)
-                insort(merged, (when, value), key=lambda s: s[0])
-        self._samples = deque(merged)
+    def seed(self, readings: Iterable[tuple[datetime, float]]) -> None:
+        """Merge readings from the history."""
+        for when, value in sorted(readings, key=lambda r: r[0]):
+            self.add(when, value)
 
-    def values(self, now: datetime) -> list[float]:
-        """The readings within the window that ends at `now` (older ones are dropped)."""
-        start = now - self._span
+    def _drop_before(self, start: datetime) -> None:
         while self._samples and self._samples[0][0] < start:
             self._samples.popleft()
+
+    def values(self, now: datetime) -> list[float]:
+        """The readings within the window that ends at `now`."""
+        self._drop_before(now - self._span)
         return [value for when, value in self._samples if when <= now]
 
 
 def _reading(state: Any) -> float | None:
-    """A level state's number, None for unavailable, unknown or text."""
+    """A level state's number, None for unavailable, unknown, text, or not finite (nan, inf: JSON
+    has no such numbers)."""
     if state is None or state.state in GONE:
         return None
     try:
-        return float(state.state)
+        value = float(state.state)
     except (TypeError, ValueError):
         return None
+    return value if math.isfinite(value) else None
 
 
 def recorder_history(hass: HomeAssistant, entity_id: str, start: datetime) -> list[tuple[datetime, float]]:
@@ -357,6 +367,7 @@ class KnobCoordinator:
         self._sound = SoundWindow()
         self._unsub_sound: Callable[[], None] | None = None
         self._sound_unit_entities: set[str] = set()  # the offset and its calibrated flag
+        self._seeding = False  # a recorder read is under way
         self._send_lock = asyncio.Lock()
         self._values_debouncer = Debouncer(hass, _LOGGER, cooldown=DEBOUNCE_S, immediate=False,
                                            function=self._async_push_values)
@@ -587,9 +598,14 @@ class KnobCoordinator:
             run = get_instance(self.hass).async_add_executor_job
         except Exception:  # noqa: BLE001 - no recorder: Home Assistant's executor
             run = self.hass.async_add_executor_job
-        samples = await run(recorder_history, self.hass, window.entity, start)
+        self._seeding = True
+        try:
+            samples = await run(recorder_history, self.hass, window.entity, start)
+        finally:
+            self._seeding = False
         if window is self._sound and samples:
             window.seed(samples)
+            window.seeded = True
             if self._current_focus()[1] == SOUND_VIEW:
                 self._sound_debouncer.async_schedule_call()
 
@@ -714,6 +730,11 @@ class KnobCoordinator:
             self._focus = (area, view if isinstance(view, str) else "")
         if kind == "focus":
             self._last_values = None  # a new focus: the knob waits for this view's values
+            if (view == SOUND_VIEW and self._sound.entity and not self._sound.seeded
+                    and not self._seeding):
+                # Right after a Home Assistant start the recorder may not have been ready for the
+                # first seed: try again now the view is shown.
+                self._task(self._async_seed_sound(self._sound), "sound history")
             self._task(self._async_push_values(), "push values")
             return
         if kind == "turn":

@@ -4,6 +4,7 @@ Pure Python: nothing here imports Home Assistant.
 """
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
@@ -23,6 +24,8 @@ def _number(state: EntityState | None) -> int | float | None:
         number = float(state.state)
     except ValueError:
         return None
+    if not math.isfinite(number):
+        return None  # nan, inf: JSON has no such numbers
     return int(number) if number.is_integer() else number
 
 
@@ -230,7 +233,11 @@ def _sound(snapshot: Snapshot, entry: dict | None, samples: Sequence[float]) -> 
     def show(value: float | None) -> float | None:
         return round(value + shift, 1) if value is not None else None
 
-    samples = [float(s) for s in samples]
+    samples = [float(s) for s in samples if math.isfinite(s)]
+    # A steady level makes no state change, so its reading can have left the window: the current
+    # reading always counts (unless it is the window's last sample already).
+    if now is not None and (not samples or samples[-1] != float(now)):
+        samples.append(float(now))
     return {"now": show(float(now) if now is not None else None),
             "min": show(min(samples) if samples else None),
             "avg": show(sum(samples) / len(samples) if samples else None),

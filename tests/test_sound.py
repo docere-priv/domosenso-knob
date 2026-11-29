@@ -64,14 +64,15 @@ def test_model_sound_offset_by_node_name():
 
 def test_sound_values_spl_with_offset():
     v = sound_values(den(), samples=[-40.0, -30.0, -35.0])
-    assert v == {"now": 62.0, "min": 54.0, "avg": 59.0, "max": 64.0, "unit": "dB", "online": True}
+    # The current reading (-32.04) counts as a sample: avg = 94 + (-137.04 / 4).
+    assert v == {"now": 62.0, "min": 54.0, "avg": 59.7, "max": 64.0, "unit": "dB", "online": True}
 
 
 def test_sound_values_dbfs_without_offset():
     snap = den(offset=None)
     assert model_of(snap)["sound"] == {"entity": LEVEL, "offset": None, "unit": "dBFS"}
     assert sound_values(snap, samples=[-40.04, -30.0]) == {
-        "now": -32.0, "min": -40.0, "avg": -35.0, "max": -30.0, "unit": "dBFS", "online": True}
+        "now": -32.0, "min": -40.0, "avg": -34.0, "max": -30.0, "unit": "dBFS", "online": True}
     # An offset without a number is no offset.
     snap = den(offset="unknown")
     assert model_of(snap)["sound"]["unit"] == "dBFS"
@@ -83,7 +84,7 @@ def test_sound_dbfs_when_not_calibrated():
     snap = den(calibrated="off")
     assert model_of(snap)["sound"] == {"entity": LEVEL, "offset": None, "unit": "dBFS"}
     assert sound_values(snap, samples=[-40.0]) == {
-        "now": -32.0, "min": -40.0, "avg": -40.0, "max": -40.0, "unit": "dBFS", "online": True}
+        "now": -32.0, "min": -40.0, "avg": -36.0, "max": -32.0, "unit": "dBFS", "online": True}
     snap = den(calibrated="on")
     assert model_of(snap)["sound"]["unit"] == "dB"
     assert sound_values(snap)["now"] == 62.0
@@ -236,3 +237,69 @@ async def test_sound_unit_follows_calibration_flag(hass):
     await later(hass, 1)
     assert ctx.knob.last("set_model")["sound"]["unit"] == "dBFS"
     assert ctx.knob.last("set_values")["sound"]["unit"] == "dBFS"
+
+
+def test_sound_window_stays_bounded_without_values():
+    """Readings are dropped as they age even while nobody asks for the values; an out-of-order
+    reading finds its place."""
+    t0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    window = SoundWindow()
+    for second in range(30 * 60):
+        window.add(t0 + timedelta(seconds=second), -40.0)
+    assert len(window) <= 15 * 60 + 1
+    window.add(t0 + timedelta(minutes=20, milliseconds=500), -10.0)  # older than the newest, still in the window
+    values = window.values(t0 + timedelta(minutes=30))
+    assert -10.0 in values and len(values) <= 15 * 60 + 2
+    window.add(t0, -99.0)  # older than the window: dropped
+    assert -99.0 not in window.values(t0 + timedelta(minutes=30))
+
+
+def test_sound_steady_level_keeps_min_avg_max():
+    """A constant reading makes no state change: the current reading still counts."""
+    v = sound_values(den(level="-32.0"), samples=[])
+    assert (v["now"], v["min"], v["avg"], v["max"]) == (62.0, 62.0, 62.0, 62.0)
+    v = sound_values(den(level="-32.0"), samples=[-40.0])
+    assert (v["min"], v["max"]) == (54.0, 62.0)
+    # The current reading is already the window's last sample: not counted twice.
+    v = sound_values(den(level="-32.0"), samples=[-40.0, -32.0])
+    assert v["avg"] == 58.0
+
+
+def test_sound_non_finite_readings_are_none():
+    for text in ("nan", "inf", "-inf"):
+        v = sound_values(den(level=text), samples=[])
+        assert (v["now"], v["min"], v["avg"], v["max"]) == (None, None, None, None)
+        assert model_of(den(offset=text))["sound"]["unit"] == "dBFS"
+    assert coordinator_module._reading(type("S", (), {"state": "nan"})()) is None
+
+
+async def test_sound_seed_retried_on_first_focus(hass):
+    """Right after a Home Assistant start the recorder may not be ready: an empty seed is tried
+    again when the sound view is first shown."""
+    now = datetime.now(UTC)
+    answers = [[], [(now - timedelta(minutes=10), -70.0)]]
+    calls = []
+
+    def history(hass_, entity_id, start):
+        calls.append(entity_id)
+        return answers[min(len(calls), len(answers)) - 1]
+
+    with patch.object(coordinator_module, "recorder_history", history):
+        ctx = await make_setup(hass, before=add_board)
+        await go_online(ctx)
+        assert len(calls) == 1
+        await focus(ctx, ctx.lounge.id, "sound")
+        await later(hass, 1)
+        assert len(calls) == 2
+        assert ctx.knob.last("set_values")["sound"]["min"] == 20.0
+        await focus(ctx, ctx.lounge.id, "media")
+        await focus(ctx, ctx.lounge.id, "sound")
+        await hass.async_block_till_done()
+        assert len(calls) == 2  # seeded: not read again
+
+
+def test_manifest_after_recorder():
+    import json
+    from pathlib import Path
+    manifest = json.loads((Path(coordinator_module.__file__).parent / "manifest.json").read_text())
+    assert "recorder" in manifest.get("after_dependencies", [])

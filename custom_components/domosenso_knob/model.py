@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -303,10 +304,9 @@ def _is_number(state: EntityState | None) -> bool:
     if state is None or state.state in GONE:
         return False
     try:
-        float(state.state)
+        return math.isfinite(float(state.state))
     except (TypeError, ValueError):
         return False
-    return True
 
 
 def sound_sensors(snapshot: Snapshot, area_id: str) -> tuple[str, str | None] | None:

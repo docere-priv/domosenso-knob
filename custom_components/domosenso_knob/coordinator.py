@@ -711,10 +711,12 @@ class KnobCoordinator:
         return self.store_data
 
     def settings_choices(self) -> dict:
-        """What the settings card offers: the areas (with what each has), players, each area's
-        scenes in the default order, the entities a quick action can start, presence sensors."""
+        """What the settings card offers: the knob's room ({id, name}, None without an area), the
+        areas (with what each has), players, each area's scenes in the default order, the entities
+        a quick action can start, presence sensors."""
         snapshot = self._snapshot()
         lang = self._lang()
+        room = self.knob_area()
         areas, scenes = [], {}
         for area_id in ordered_area_ids(snapshot):
             areas.append({"id": area_id, "name": area_name(snapshot, area_id, lang), "has": {
@@ -728,6 +730,7 @@ class KnobCoordinator:
                                    for sid in listed]
         ids = sorted(self.hass.states.async_entity_ids())
         return {
+            "knob_area": {"id": room, "name": area_name(snapshot, room, lang)} if room else None,
             "areas": areas,
             "players": [e for e in ids if e.startswith("media_player.")],
             "scenes": scenes,

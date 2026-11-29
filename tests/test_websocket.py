@@ -170,3 +170,28 @@ async def test_migration_drops_only_bad_actions(hass, caplog):
     dropped = [r for r in caplog.records if r.levelname == "WARNING" and "dropped" in r.getMessage()]
     assert len(dropped) == 2
     assert "actions" not in ctx.entry.options
+
+
+async def test_ws_settings_knob_area_and_icons(hass, hass_ws_client):
+    # The knob's room: its device's area, by id and name.
+    setup = await make_setup(hass)
+    client = await hass_ws_client(hass)
+    msg = await ws(client, type="domosenso_knob/settings", entry_id=setup.entry.entry_id)
+    assert msg["success"], msg
+    result = msg["result"]
+    assert result["knob_area"] == {"id": setup.lounge.id, "name": "Lounge"}
+    # The icons the firmware draws (knob_icons.json, the catalog's icons.yaml): the generic one
+    # first, then the launcher's apps.
+    icons = result["icons"]
+    assert icons[0] == "mdi:gesture-tap"
+    assert {"mdi:music", "mdi:lightbulb", "mdi:home", "mdi:movie"} <= set(icons)
+    assert all(name.startswith("mdi:") for name in icons)
+    assert len(icons) == len(set(icons))
+
+
+async def test_ws_settings_no_area(hass, hass_ws_client):
+    setup = await make_setup(hass, in_lounge=False)
+    client = await hass_ws_client(hass)
+    msg = await ws(client, type="domosenso_knob/settings", entry_id=setup.entry.entry_id)
+    assert msg["success"], msg
+    assert msg["result"]["knob_area"] is None

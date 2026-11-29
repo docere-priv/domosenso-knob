@@ -104,8 +104,9 @@ per Home Assistant area plus the apartment's quick actions and the radar link:
   store keeps the choice for when it comes back.
 - A quick action is `{entity_id, label, icon, confirm}`: one of your own `automation`, `script`,
   `scene`, `button` or `input_button` entities; an automation is started with
-  `automation.trigger` and keeps its conditions. Up to 12 per list reach the knob. The icon is kept
-  and sent, but the knob does not draw it yet.
+  `automation.trigger` and keeps its conditions. Up to 12 per list reach the knob. The knob draws
+  the icon when it is in its MDI subset (`knob_icons.json`, a copy of the catalog's
+  `components/knob/icons.yaml`); any other icon draws as the generic `mdi:gesture-tap`.
 - The radar link switches the knob's screen on when a presence sensor turns on and off when it
   turns off; an unavailable or unknown sensor never switches it off. Without it the screen only
   dims.
@@ -124,9 +125,11 @@ it, the one loaded knob; with two knobs, one card per `entry_id`) and `lang`.
 
 Two commands, for admins only:
 
-- `domosenso_knob/settings` `{entry_id}` returns `{settings, areas, players, scenes,
-  actions_available, radar_candidates}`: the stored settings and the choices (areas and what each
-  has, players, each area's scenes, the entities a quick action can start, presence sensors).
+- `domosenso_knob/settings` `{entry_id}` returns `{settings, knob_area, areas, players, scenes,
+  actions_available, radar_candidates, icons}`: the stored settings, the knob's room
+  (`{id, name}` of its device's area, `null` when it has none) and the choices (areas and what each
+  has, players, each area's scenes, the entities a quick action can start, presence sensors, the
+  MDI names the knob draws).
 - `domosenso_knob/settings/update` `{entry_id, patch}` deep-merges a patch (objects merge, lists
   are replaced, `null` puts a setting back to its default) and returns `{settings}`.
 

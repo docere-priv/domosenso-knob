@@ -1,12 +1,17 @@
 """The settings card's websocket API, admins only (as Pocket's home settings):
 
-- `domosenso_knob/settings` {entry_id} -> {settings, areas, players, scenes, actions_available,
-  radar_candidates}: the stored settings and what the card can offer;
+- `domosenso_knob/settings` {entry_id} -> {settings, knob_area, areas, players, scenes,
+  actions_available, radar_candidates, icons}: the stored settings and what the card can offer;
+  `knob_area` is the knob's room ({id, name}, None when its device has no area), `icons` the MDI
+  names the firmware draws (knob_icons.json, a copy of the catalog's components/knob/icons.yaml;
+  any other icon draws as the generic mdi:gesture-tap);
 - `domosenso_knob/settings/update` {entry_id, patch} -> {settings}: a deep merge into the store
   (store.merge); the knob gets the new model and settings at once, or on its next connect.
 """
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import voluptuous as vol
@@ -15,6 +20,10 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 
 from .const import DOMAIN
+
+# Read once at import (Home Assistant imports the integration in an executor): the names, in the
+# catalog's order.
+ICONS: list[str] = list(json.loads((Path(__file__).parent / "knob_icons.json").read_text(encoding="utf-8"))["icons"])
 
 
 @callback
@@ -37,7 +46,8 @@ def _coordinator(hass: HomeAssistant, connection: websocket_api.ActiveConnection
 def ws_settings(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     coordinator = _coordinator(hass, connection, msg)
     if coordinator is not None:
-        connection.send_result(msg["id"], {"settings": coordinator.store_data, **coordinator.settings_choices()})
+        connection.send_result(msg["id"], {"settings": coordinator.store_data, **coordinator.settings_choices(),
+                                              "icons": ICONS})
 
 
 @websocket_api.require_admin

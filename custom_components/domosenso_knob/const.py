@@ -74,6 +74,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "level_good_lc": "good", "level_fair_lc": "fair", "level_poor_lc": "poor",
         # The Sound page's min · avg · max of the last 15 minutes.
         "sound_min": "min", "sound_avg": "avg", "sound_max": "max",
+        # The screen when the battery is empty.
+        "battery_empty": "Connect the charger",
     },
     "de": {
         "apartment": "Wohnung", "media": "Medien", "light": "Licht", "scenes": "Szenen",
@@ -87,6 +89,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "state_off": "Aus", "humidity": "Luftfeuchte", "air": "Luft", "outside": "draußen",
         "level_good_lc": "gut", "level_fair_lc": "mäßig", "level_poor_lc": "schlecht",
         "sound_min": "min", "sound_avg": "Ø", "sound_max": "max",
+        # The screen when the battery is empty.
+        "battery_empty": "Ladegerät anschließen",
     },
     "pl": {
         "apartment": "Mieszkanie", "media": "Multimedia", "light": "Światło", "scenes": "Sceny",
@@ -101,6 +105,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "humidity": "wilgotność", "air": "Powietrze", "outside": "na zewnątrz",
         "level_good_lc": "dobre", "level_fair_lc": "średnie", "level_poor_lc": "złe",
         "sound_min": "min", "sound_avg": "śr.", "sound_max": "maks.",
+        # The screen when the battery is empty.
+        "battery_empty": "Podłącz ładowarkę",
     },
 }
 

@@ -257,3 +257,9 @@ async def test_area_change_rebuilds_model(hass, custom):
     await later(hass, 0.3)
     assert ctx.knob.last("set_model")["room"] is None
     assert ctx.entry.runtime_data.knob_area() is None
+
+
+@pytest.mark.parametrize(("lang", "text"), [
+    ("en", "Connect the charger"), ("de", "Ladegerät anschließen"), ("pl", "Podłącz ładowarkę")])
+def test_battery_empty_string(lang, text):
+    assert build_model(home(), SETTINGS, lang, room="living_room")["strings"]["battery_empty"] == text

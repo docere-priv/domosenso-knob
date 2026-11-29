@@ -72,6 +72,11 @@ def _light(snapshot: Snapshot, entry: dict | None) -> dict:
     return {"on": on, "brightness": brightness, "scene": _latest_scene(snapshot, entry.get("scenes", [])) if on else None}
 
 
+def _light_targets(snapshot: Snapshot, model: dict) -> dict:
+    """The Light app's values: one `_light` per target of the model, in its order."""
+    return {"targets": [_light(snapshot, t) for t in (model.get("light") or {}).get("targets", ())]}
+
+
 def _reading(snapshot: Snapshot, section: str, key: str) -> int | float | None:
     """The first room of the home inputs whose `<section>.<key>` sensor has a number."""
     for room in snapshot.rooms:
@@ -90,7 +95,9 @@ def _parts(snapshot: Snapshot, model: dict, area: str) -> tuple[str | None, dict
     """(player, light entry, climate) of an area: the knob's room as its model has them, another
     room as model.area_parts finds them (Home summarises it; the model carries only its label)."""
     if area == _room_id(model):
-        return ((model.get("media") or {}).get("entity"), model.get("light"), bool(model["room"]["climate"]))
+        # The room's summary shows its first light target (the room's own light, else its first zone).
+        first = next(iter((model.get("light") or {}).get("targets", ())), None)
+        return ((model.get("media") or {}).get("entity"), first, bool(model["room"]["climate"]))
     parts = area_parts(snapshot, area)
     return (parts["player"], {"entity": parts["light"], "scenes": []} if parts["light"] else None,
             parts["climate"])
@@ -254,7 +261,7 @@ def build_values(snapshot: Snapshot, model: dict, area: str, view: str, *,
 
     The room's `launcher` bundles its summary (the launcher's centre) with its player's and its
     light's values (the ring's live states), the parts it has. `media` and `light` are the room's
-    own; `carousel` (a summary) and `climate` serve any area, Home's rooms included."""
+    own (light: one entry per target); `carousel` (a summary) and `climate` serve any area, Home's rooms included."""
     out: dict[str, Any] = {"area": area, "view": view}
     room = _room_id(model)
     if area == HOME_ID:
@@ -265,7 +272,7 @@ def build_values(snapshot: Snapshot, model: dict, area: str, view: str, *,
         if "media" in model:
             out["media"] = _media(snapshot, model["media"]["entity"])
         if "light" in model:
-            out["light"] = _light(snapshot, model["light"])
+            out["light"] = _light_targets(snapshot, model)
     elif view in ("media", "now_playing"):
         # now_playing (the focus view of the Media app's first subpage) shows what media shows.
         # Media follows the room's own player only.
@@ -282,6 +289,6 @@ def build_values(snapshot: Snapshot, model: dict, area: str, view: str, *,
         out["climate"] = _climate(snapshot, area)
     elif view == "carousel":
         out["summary"] = _summary(snapshot, model, area)
-    elif view in ("light", "scenes"):  # scenes: the Light app's second subpage, same values
-        out["light"] = _light(snapshot, model.get("light") if area == room else None)
+    elif view == "light":
+        out["light"] = _light_targets(snapshot, model) if area == room else {"targets": []}
     return out

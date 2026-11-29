@@ -1,7 +1,10 @@
 """The settings card's websocket API, admins only (as Pocket's home settings):
 
 - `domosenso_knob/settings` {entry_id} -> {settings, knob_area, areas, players, scenes,
-  actions_available, radar_candidates, icons}: the stored settings and what the card can offer;
+  actions_available, lights, scenes_by_light, on_scene_defaults, radar_candidates, icons}: the stored
+  settings and what the card can offer (`lights`: the light entities a room's `zones` may name;
+  `scenes_by_light`: {light: [{id, label}]} the scenes an `on_scenes` entry may pick for it;
+  `on_scene_defaults`: {light: scene} its Hue smart scene, used when no `on_scenes` entry is set);
   `knob_area` is the knob's room ({id, name}, None when its device has no area), `icons` the MDI
   names the firmware draws (knob_icons.json, read once in an executor job at setup, see load_icons; a copy of the catalog's components/knob/icons.yaml;
   any other icon draws as the generic mdi:gesture-tap);

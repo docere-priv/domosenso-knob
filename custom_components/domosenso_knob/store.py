@@ -2,13 +2,17 @@
 entry, `.storage/domosenso_knob.<entry_id>`).
 
     {"areas": {"<area_id>": {"visible": true, "position": 0, "views": ["media", "light", "climate"],
-                             "media_player": null, "scenes": null, "actions": []}},
+                             "media_player": null, "scenes": null, "actions": [],
+                             "zones": [], "on_scenes": {}}},
      "home_actions": [], "radar": {"enabled": false, "entity_id": null}}
 
 `media_player: null` is the default player (the rooms sensor's, else the area's); `scenes: null` is
 all the area's scenes in the default order, and so is an empty list (no favourites left is not "no
-scenes": the Lights tap would do nothing). An action is {entity_id, label, icon, confirm}. An area
-with no entry has the defaults.
+scenes": the Lights tap would do nothing). An action is {entity_id, label, icon, confirm}. `zones`:
+the light entities the Light app offers after the room's own light, in order (Hue zones appear as
+light groups); `on_scenes`: light entity -> the scene a tap "on" activates for that target instead of
+its Hue smart scene (a patch merges into it; a null value removes one). An area with no entry has the
+defaults.
 
 The store is the truth: the last write wins, and the knob gets it on its next connect.
 """
@@ -28,7 +32,7 @@ STORAGE_VERSION = 1
 ACTION_DOMAINS = ("automation", "button", "input_button", "scene", "script")
 
 AREA_DEFAULTS: dict[str, Any] = {"visible": True, "position": 0, "views": list(VIEWS), "media_player": None,
-                                 "scenes": None, "actions": []}
+                                 "scenes": None, "actions": [], "zones": [], "on_scenes": {}}
 DEFAULTS: dict[str, Any] = {"areas": {}, "home_actions": [], "radar": {"enabled": False, "entity_id": None}}
 
 
@@ -101,10 +105,32 @@ def _scenes(value: Any, where: str) -> list[str] | None:
     return list(dict.fromkeys(_entity(v, where, ACTION_DOMAINS) for v in value)) or None
 
 
+def _zones(value: Any, where: str) -> list[str]:
+    if not isinstance(value, list):
+        raise ValueError(f"{where}: a list of lights is needed")
+    return list(dict.fromkeys(_entity(v, where, ("light",)) for v in value))
+
+
+def _on_scenes(value: Any, where: str, current: Any = None) -> dict[str, str]:
+    """`current` with `value` merged in: light -> scene; a null scene removes that light's entry."""
+    if not isinstance(value, Mapping):
+        raise ValueError(f"{where}: an object of light -> scene is needed")
+    out = dict(current) if isinstance(current, Mapping) else {}
+    for light, scene in value.items():
+        _entity(light, where, ("light",))
+        if scene is None:
+            out.pop(light, None)
+        else:
+            out[light] = _entity(scene, f"{where}.{light}", ("scene",))
+    return out
+
+
 _AREA_FIELDS: dict[str, Callable[[Any, str], Any]] = {
     "visible": _bool, "position": _position, "views": _views, "media_player": _player, "scenes": _scenes,
-    "actions": _actions,
+    "actions": _actions, "zones": _zones, "on_scenes": _on_scenes,
 }
+# The fields whose patch merges into the current value (dicts merge) instead of replacing it.
+_MERGED_FIELDS = frozenset({"on_scenes"})
 _RADAR_FIELDS: dict[str, Callable[[Any, str], Any]] = {
     "enabled": _bool, "entity_id": lambda v, w: _entity(v, w, ("binary_sensor",)),
 }
@@ -119,7 +145,12 @@ def _merge_fields(current: Mapping[str, Any], patch: Any, fields: Mapping[str, C
     for key, value in patch.items():
         if key not in fields:
             raise ValueError(f"{where}: unknown setting {key!r}")
-        out[key] = copy.deepcopy(defaults[key]) if value is None else fields[key](value, f"{where}.{key}")
+        if value is None:
+            out[key] = copy.deepcopy(defaults[key])
+        elif key in _MERGED_FIELDS:
+            out[key] = fields[key](value, f"{where}.{key}", out.get(key))
+        else:
+            out[key] = fields[key](value, f"{where}.{key}")
     return out
 
 
@@ -216,13 +247,16 @@ class KnobStore:
 
 
 def store_entities(data: Mapping[str, Any]) -> set[str]:
-    """Every entity the settings name: players, scenes, actions, the radar."""
+    """Every entity the settings name: players, scenes, actions, zones and their on-scenes, the radar."""
     out = {a["entity_id"] for a in data.get("home_actions", ())}
     for area in data.get("areas", {}).values():
         if area.get("media_player"):
             out.add(area["media_player"])
         out.update(area.get("scenes") or ())
         out.update(a["entity_id"] for a in area.get("actions", ()))
+        out.update(area.get("zones") or ())
+        for light, scene in (area.get("on_scenes") or {}).items():
+            out.update((light, scene))
     if data.get("radar", {}).get("entity_id"):
         out.add(data["radar"]["entity_id"])
     return out
@@ -231,7 +265,8 @@ def store_entities(data: Mapping[str, Any]) -> set[str]:
 def resolve(data: Mapping[str, Any], exists: Callable[[str], bool], warned: set[str],
             warn: Callable[[str], None], *, unavailable: Callable[[str], bool] | None = None,
             quiet_unavailable: bool = False) -> dict:
-    """The settings as the model uses them: an overridden player that Home Assistant no longer has,
+    """The settings as the model uses them: a light zone Home Assistant no longer has is left out, a
+    gone scene for turning a light on falls back to its smart scene; an overridden player that Home Assistant no longer has,
     or that is unavailable or unknown (`unavailable`), falls back to the default (None), and so do
     favourite scenes that are all gone (a gone one is left out of the list). A gone quick action is
     not shown (the model leaves out what has no state) and a gone radar sensor follows nothing;
@@ -266,6 +301,17 @@ def resolve(data: Mapping[str, Any], exists: Callable[[str], bool], warned: set[
                     gone[f"{area_id}:{scene}"] = (f"the favourite scene {scene} of area {area_id} is gone; "
                                                   + ("it is left out" if kept else "all scenes are used"))
             area["scenes"] = kept or None
+        zones = area.get("zones") or []
+        for zone in zones:
+            if not exists(zone):
+                gone[f"{area_id}:{zone}"] = f"the light zone {zone} of area {area_id} is gone; it is left out"
+        area["zones"] = [z for z in zones if exists(z)]
+        on_scenes = area.get("on_scenes") or {}
+        for light, scene in on_scenes.items():
+            if exists(light) and not exists(scene):
+                gone[f"{area_id}:{light}:{scene}"] = (f"the scene {scene} chosen for turning on {light} in area "
+                                                      f"{area_id} is gone; its smart scene is used")
+        area["on_scenes"] = {light: scene for light, scene in on_scenes.items() if exists(light) and exists(scene)}
     lists = [("the apartment", view.get("home_actions", ()))]
     lists += [(f"area {area_id}", area.get("actions", ())) for area_id, area in view.get("areas", {}).items()]
     for where, actions in lists:

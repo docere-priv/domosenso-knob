@@ -156,14 +156,14 @@ def test_values_climate_without_thresholds_is_null():
 
 def test_favourite_scenes_order_and_filter():
     snap = with_settings(home(), {"den": {"scenes": ["scene.den_film", "scene.gone", "scene.den_read"]}})
-    scenes = build_model(snap, SETTINGS, "en", room="den")["light"]["scenes"]
+    scenes = build_model(snap, SETTINGS, "en", room="den")["light"]["targets"][0]["scenes"]
     assert [s["id"] for s in scenes] == ["scene.den_film", "scene.den_read"]
     # An empty list is the default, as None: all of them, the default order (no favourites left
     # must not leave the Lights tap with nothing).
-    empty = build_model(with_settings(home(), {"den": {"scenes": []}}), SETTINGS, "en", room="den")["light"]["scenes"]
+    empty = build_model(with_settings(home(), {"den": {"scenes": []}}), SETTINGS, "en", room="den")["light"]["targets"][0]["scenes"]
     assert [s["id"] for s in empty] == ["scene.den_read", "scene.den_film"]
     default = build_model(with_settings(home(), {"den": {"scenes": None}}), SETTINGS, "en",
-                          room="den")["light"]["scenes"]
+                          room="den")["light"]["targets"][0]["scenes"]
     assert [s["id"] for s in default] == ["scene.den_read", "scene.den_film"]
 
 

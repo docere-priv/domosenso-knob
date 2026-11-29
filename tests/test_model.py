@@ -21,8 +21,8 @@ def test_model_living_room_media_and_light(home):
     model = build_model(home, SETTINGS, "en", room="living_room")
     assert model["apps"] == ["media", "light", "home"]
     assert model["media"] == {"entity": "media_player.living_room_speaker", "sources": ["Streaming", "TV"]}
-    assert model["light"]["entity"] == "light.living_room"
-    assert model["light"]["scenes"] == [
+    assert model["light"]["targets"][0]["entity"] == "light.living_room"
+    assert model["light"]["targets"][0]["scenes"] == [
         {"id": "scene.living_room_relax", "label": "Evening"},
         {"id": "scene.living_room_bright", "label": "Bright"}]
     assert labels(model)["_home"] == "Apartment"
@@ -73,7 +73,7 @@ def test_model_labels_follow_language(home):
 
 
 def test_model_hue_room_group_beats_first_light(home):
-    assert build_model(home, SETTINGS, "en", room="kitchen")["light"]["entity"] == "light.kitchen_group"
+    assert build_model(home, SETTINGS, "en", room="kitchen")["light"]["targets"][0]["entity"] == "light.kitchen_group"
 
 
 def test_model_drops_missing_action_entity(home):
@@ -113,7 +113,7 @@ def test_model_limits_scenes_and_sources(raw_home):
         raw_home["states"][f"scene.s{i}"] = {"state": "unknown", "attributes": {"friendly_name": f"Scene {i}"}}
     model = build_model(snapshot_from_dict(raw_home), SETTINGS, "en", room="living_room")
     assert len(model["media"]["sources"]) == 8
-    assert len(model["light"]["scenes"]) == MAX_SCENES == 24
+    assert len(model["light"]["targets"][0]["scenes"]) == MAX_SCENES == 24
 
 
 def test_model_drops_deleted_light_and_player(home):
@@ -172,13 +172,13 @@ def test_model_room_lights_as_entity_objects(home):
     # The home inputs may list lights as [{entity, name?}] (Pocket's page-kit.js reads both).
     rooms = tuple({**r, "lights": [{"entity": "light.office", "name": "Desk"}]} if r["id"] == "office" else r
                   for r in home.rooms)
-    assert build_model(replace(home, rooms=rooms), SETTINGS, "en", room="office")["light"]["entity"] == "light.office"
+    assert build_model(replace(home, rooms=rooms), SETTINGS, "en", room="office")["light"]["targets"][0]["entity"] == "light.office"
 
 
 def test_model_keeps_21_scenes(raw_home):
     # A living room with 21 scenes keeps them all (the owner's last one was cut at 8).
     model = build_model(_many_scenes(raw_home, 21), SETTINGS, "en", room="living_room")
-    assert len(model["light"]["scenes"]) == 21
+    assert len(model["light"]["targets"][0]["scenes"]) == 21
 
 
 def test_settings_defaults():
@@ -227,7 +227,7 @@ def test_model_size_is_the_sent_text_in_utf8():
 def test_model_under_the_limit_is_not_cut(raw_home, caplog):
     with caplog.at_level("WARNING"):
         model = build_model(_big_room(raw_home, 5), SETTINGS, "en", room="den")
-    assert len(model["light"]["scenes"]) == 5
+    assert len(model["light"]["targets"][0]["scenes"]) == 5
     assert _cut_notes(caplog) == []
 
 
@@ -238,7 +238,7 @@ def test_model_above_the_limit_cuts_scenes_until_it_fits(raw_home, caplog):
         model = build_model(snap, SETTINGS, "pl", room="den", logged_cuts=logged)
         size = model_bytes(model)
         assert size <= MAX_MODEL_BYTES
-        assert 0 < len(model["light"]["scenes"]) < 24
+        assert 0 < len(model["light"]["targets"][0]["scenes"]) < 24
         notes = _cut_notes(caplog)
         assert any(f"to fit the model in {MAX_MODEL_BYTES} bytes" in n for n in notes)
         assert size <= MODEL_WARN_BYTES or any("near the knob's limit" in n for n in notes)
@@ -250,7 +250,7 @@ def test_model_cuts_sources_when_scenes_are_not_enough(raw_home, caplog):
     with caplog.at_level("WARNING"):
         model = build_model(_big_room(raw_home, 2, sources=8, source_len=4500), SETTINGS, "en", room="den")
     assert model_bytes(model) <= MAX_MODEL_BYTES
-    assert model["light"]["scenes"] == []
+    assert model["light"]["targets"][0]["scenes"] == []
     assert len(model["media"]["sources"]) < 8
     assert any("sources of media_player.den" in n for n in _cut_notes(caplog))
 
@@ -260,5 +260,5 @@ def test_model_near_the_limit_warns(raw_home, caplog):
     with caplog.at_level("WARNING"):
         model = build_model(snap, SETTINGS, "en", room="den")
     assert MODEL_WARN_BYTES < model_bytes(model) <= MAX_MODEL_BYTES
-    assert len(model["light"]["scenes"]) == 24
+    assert len(model["light"]["targets"][0]["scenes"]) == 24
     assert any("near the knob's limit" in n for n in _cut_notes(caplog))

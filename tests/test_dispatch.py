@@ -11,7 +11,8 @@ MODEL = {
     "room": {"id": "living_room", "label": "Living room", "climate": False},
     "apps": ["shortcuts", "media", "light", "home"],
     "media": {"entity": "media_player.living_room_speaker", "sources": ["Streaming", "TV"]},
-    "light": {"entity": "light.living_room", "scenes": [{"id": "scene.living_room_relax", "label": "Evening"}]},
+    "light": {"targets": [{"entity": "light.living_room", "label": "Living room", "on_scene": None,
+                           "scenes": [{"id": "scene.living_room_relax", "label": "Evening"}]}]},
     # The room's quick actions, then the apartment's.
     "shortcuts": [{"id": "input_button.lamp_cycle", "label": "Cycle", "icon": None, "confirm": False},
                   {"id": "script.movie_night", "label": "Movie", "icon": None, "confirm": False},
@@ -23,6 +24,8 @@ MODEL = {
 
 
 def event(kind, view="media", target="", value=0, area="living_room"):
+    if view == "light" and kind == "turn" and not target:
+        target = "light.living_room"  # a light turn names its target
     return {"knob": "knob-one", "area": area, "view": view, "kind": kind, "target": target, "value": value}
 
 
@@ -194,7 +197,7 @@ def test_turn_single_light_unchanged():
 
 
 def _toggle(states=None, view="light"):
-    return event_to_calls(event("tap", view=view, target="toggle"), MODEL, SETTINGS, states=states)
+    return event_to_calls(event("tap", view=view, target="toggle:light.living_room"), MODEL, SETTINGS, states=states)
 
 
 def test_light_tap_toggle_on_turns_off():

@@ -13,7 +13,9 @@ MAX_ACTIONS = 12
 MAX_SHORTCUTS = 24
 # Home: the overview, then the other rooms.
 MAX_HOME = 16
-MAX_SCENES = 24
+MAX_SCENES = 24  # per light target
+# Light: the room's light, then its zones.
+MAX_TARGETS = 6
 MAX_SOURCES = 8
 MAX_LABEL = 48
 # The model the knob takes, in bytes of its JSON text as sent: above MAX_MODEL_BYTES the firmware
@@ -37,6 +39,9 @@ HOME_ID = "_home"
 APPS = ("shortcuts", "media", "light", "home")
 # A room's parts the per-area `views` setting can hide, in the order the knob shows them.
 VIEWS = ("media", "light", "climate")
+# A Hue scene's static attributes (Home Assistant's hue integration, v2): an ordinary scene has them,
+# a smart scene (time of day, e.g. "Natural light") does not.
+HUE_STATIC_SCENE_ATTRIBUTES = ("brightness", "speed", "is_dynamic")
 # A Climate & air screen's readings: the values key -> the home inputs' (section, key).
 CLIMATE_READINGS = {"temp": ("climate", "temperature"), "humidity": ("climate", "humidity"),
                     "score": ("air", "score"), "co2": ("air", "co2"), "pm2_5": ("air", "pm2_5"),

@@ -88,7 +88,8 @@ per Home Assistant area plus the apartment's quick actions and the radar link:
 
 ```json
 {"areas": {"<area_id>": {"visible": true, "position": 0, "views": ["media", "light", "climate"],
-                         "media_player": null, "scenes": null, "actions": []}},
+                         "media_player": null, "scenes": null, "actions": [],
+                         "zones": [], "on_scenes": {}}},
  "home_actions": [], "radar": {"enabled": false, "entity_id": null}}
 ```
 
@@ -102,6 +103,12 @@ per Home Assistant area plus the apartment's quick actions and the radar link:
   out of the list, and only when all of them are gone are all the area's scenes used. A quick action
   or a radar sensor that is gone is not used. Each gone entity is warned about once in the log; the
   store keeps the choice for when it comes back.
+- `zones` lists the lights the Light app offers after the room's own light, in order (a Hue zone
+  is a light group); up to 6 targets in all reach the knob, each with up to 24 scenes (a zone's are
+  its Hue group's). A tap "on" activates the target's scene in `on_scenes` (`{light: scene}`, a patch
+  merges into it, `null` removes one), else its Hue smart scene (the time-of-day scene of its Hue
+  group, such as "Natural light"), else turns the light on as it was. A gone zone is left out; a gone
+  `on_scenes` scene falls back to the smart scene.
 - A quick action is `{entity_id, label, icon, confirm}`: one of your own `automation`, `script`,
   `scene`, `button` or `input_button` entities; an automation is started with
   `automation.trigger` and keeps its conditions. Up to 12 per list reach the knob. The knob draws
@@ -126,10 +133,12 @@ it, the one loaded knob; with two knobs, one card per `entry_id`) and `lang`.
 Two commands, for admins only:
 
 - `domosenso_knob/settings` `{entry_id}` returns `{settings, knob_area, areas, players, scenes,
-  actions_available, radar_candidates, icons}`: the stored settings, the knob's room
-  (`{id, name}` of its device's area, `null` when it has none) and the choices (areas and what each
-  has, players, each area's scenes, the entities a quick action can start, presence sensors, the
-  MDI names the knob draws).
+  actions_available, lights, scenes_by_light, on_scene_defaults, radar_candidates, icons}`: the
+  stored settings, the knob's room (`{id, name}` of its device's area, `null` when it has none) and
+  the choices (areas and what each has, players, each area's scenes, the entities a quick action can
+  start, every light for `zones`, the scenes each light can offer for `on_scenes`
+  (`{light: [{id, label}]}`: the room's light its room's scenes, any other its Hue group's), each
+  light's smart scene (`{light: scene}`), presence sensors, the MDI names the knob draws).
 - `domosenso_knob/settings/update` `{entry_id, patch}` deep-merges a patch (objects merge, lists
   are replaced, `null` puts a setting back to its default) and returns `{settings}`.
 
@@ -174,10 +183,11 @@ without helpers they are null and the knob shows no colours.
 | the person | the knob sends (`esphome.knob_input`) | the integration calls |
 |---|---|---|
 | turns on Media | `turn`, the new volume 0-100 | `media_player.volume_set` |
-| turns on Light | `turn`, the new brightness 0-100 | `light.turn_on` `brightness_pct`; a light group: only its members that are on, by the same change, so a scene keeps its balance |
+| turns on Light | `turn`, `target` the light target's entity id, the new brightness 0-100 | `light.turn_on` `brightness_pct`; a light group: only its members that are on, by the same change, so a scene keeps its balance |
+| taps Light | `tap` `toggle:<light>` | on: `light.turn_off`; off: `scene.turn_on` of the target's `on_scene`, else `light.turn_on` (its last state) |
 | taps a Media button | `tap` `play`, `next` or `prev` | `media_play_pause`, `media_next_track`, `media_previous_track` |
 | picks an input on the wheel | `action` `source:<name>` | `media_player.select_source` (an input the player no longer has is refused) |
-| picks a scene on the wheel | `action` `scene.<id>` | `scene.turn_on` |
+| picks a scene on the wheel | `action` `scene.<id>` (a scene of any light target) | `scene.turn_on` |
 | runs a quick action | `action` `<entity id>` | `automation.trigger`, `script.turn_on`, `scene.turn_on`, `button.press`, `input_button.press` |
 | moves to a room or a view | `focus` | none; the integration pushes that view's values |
 
@@ -193,7 +203,9 @@ v2 keeps its transport and changes the model to the knob's room: four ESPHome ac
 (`knob_set_model`, `knob_set_values`, `knob_set_settings`, `knob_set_screen`), one event up
 (`esphome.knob_input` with
 `{knob, area, view, kind, target, value}`). The model is
-`{v: 2, lang, strings, room: {id, label, climate} | null, apps, media?, light?, shortcuts?, home}`:
+`{v: 2, lang, strings, room: {id, label, climate} | null, apps, media?, sound?, light?, shortcuts?, home}`
+(`light`: `{targets: [{entity, label, scenes: [{id, label}], on_scene}]}`, the room's light named by
+the room, then its zones; its values `{targets: [{on, brightness, scene}]}` in the same order):
 `apps` in the launcher's order (`shortcuts`, `media`, `light`, `home`), only those with something
 behind them; `home` the overview (`_home`) then the other rooms with something to summarise. The
 room's `launcher` values bundle its summary with its player's and light's values; `carousel`

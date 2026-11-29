@@ -18,7 +18,7 @@ from typing import Any
 
 from .const import (
     APPS, AUDIO_COMPONENT, AUDIO_NODE_PREFIX, AUDIO_OFFSET, CLIMATE_DEVICE_CLASSES, CLIMATE_READINGS, HOME_ID, MAX_ACTIONS, MAX_HOME, MAX_LABEL, MAX_MODEL_BYTES,
-    MAX_SCENES, MAX_SHORTCUTS, MAX_SOURCES, MODEL_WARN_BYTES, PROTOCOL_VERSION, STRINGS, VIEWS)
+    HUE_STATIC_SCENE_ATTRIBUTES, MAX_SCENES, MAX_SHORTCUTS, MAX_SOURCES, MAX_TARGETS, MODEL_WARN_BYTES, PROTOCOL_VERSION, STRINGS, VIEWS)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -56,6 +56,8 @@ class Snapshot:
         defaults: store.resolve) or None for all defaults.
     audio_boards: area id -> the audio-sensor boards in it (the adapter finds them in the device
         registry), each `{level: <its Sound level sensor>, node: <its ESPHome hostname>|None}`.
+    entity_devices: entity id -> its device id, for the lights and scenes the registry places on a
+        device, in registry order (a Hue group's light and its scenes share the group's device).
     """
 
     areas: tuple[Area, ...] = ()
@@ -65,6 +67,7 @@ class Snapshot:
     store: Mapping[str, Any] | None = None
     settings: Mapping[str, Any] | None = None
     audio_boards: Mapping[str, Sequence[Mapping[str, Any]]] = field(default_factory=dict)
+    entity_devices: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -99,6 +102,7 @@ def snapshot_from_dict(raw: Mapping[str, Any]) -> Snapshot:
         store=raw.get("store"),
         settings=raw.get("settings"),
         audio_boards={k: tuple(v) for k, v in raw.get("audio_boards", {}).items()},
+        entity_devices=dict(raw.get("entity_devices", {})),
     )
 
 
@@ -232,7 +236,7 @@ def sources_of(state: EntityState) -> list[str]:
 
 # store.py AREA_DEFAULTS, repeated here so the core stays free of Home Assistant.
 _AREA_DEFAULTS: Mapping[str, Any] = {"visible": True, "position": 0, "views": list(VIEWS), "media_player": None,
-                                     "scenes": None, "actions": []}
+                                     "scenes": None, "actions": [], "zones": [], "on_scenes": {}}
 
 
 def knob_area(snapshot: Snapshot, area_id: str) -> Mapping[str, Any]:
@@ -280,6 +284,86 @@ def area_scene_ids(snapshot: Snapshot, area_id: str) -> list[str]:
         return [s for s in favourites if s in snapshot.states]
     return area_scenes(snapshot, area_id)
 
+
+
+# --- the Light app's targets: the room's light, then its zones ------------------------------------
+
+
+def light_targets(snapshot: Snapshot, area_id: str) -> list[str]:
+    """The lights the Light app drives, as its `views` setting allows: the area's light
+    (chosen_light), then each zone of the settings in its order; a zone Home Assistant no longer
+    has, or one listed twice, is left out. Uncut (the model cuts to MAX_TARGETS)."""
+    area = knob_area(snapshot, area_id)
+    if "light" not in area["views"]:
+        return []
+    room = chosen_light(snapshot, area_id)
+    out = [room] if room else []
+    for zone in area["zones"] or ():
+        if isinstance(zone, str) and zone.startswith("light.") and zone in snapshot.states and zone not in out:
+            out.append(zone)
+    return out
+
+
+def _hue_group_type(state: EntityState | None) -> str | None:
+    attrs = state.attributes if state is not None else {}
+    kind = attrs.get("hue_type")
+    return kind if attrs.get("is_hue_group") and isinstance(kind, str) else None
+
+
+def group_scenes(snapshot: Snapshot, light: str) -> list[str]:
+    """The scenes of a light's Hue group: the scene entities on the light's device (Hue places a
+    room's or a zone's grouped light and its scenes on the group's device), then those whose
+    `group_name` and `group_type` are the light's name and Hue type (for a light without a device
+    link). Only scenes Home Assistant has; [] for a light that is no Hue group and has no device
+    scenes."""
+    out: list[str] = []
+    device = snapshot.entity_devices.get(light)
+    if device:
+        out = [e for e, d in snapshot.entity_devices.items()
+               if d == device and e.startswith("scene.") and e in snapshot.states]
+    state = snapshot.states.get(light)
+    kind = _hue_group_type(state)
+    name = state.attributes.get("friendly_name") if state is not None else None
+    if kind and isinstance(name, str) and name:
+        for entity in snapshot.states:
+            if not entity.startswith("scene.") or entity in out:
+                continue
+            attrs = snapshot.states[entity].attributes
+            if attrs.get("group_type") == kind and str(attrs.get("group_name", "")).casefold() == name.casefold():
+                out.append(entity)
+    return out
+
+
+def is_smart_scene(state: EntityState | None) -> bool:
+    """A Hue smart scene (time of day): a scene of a Hue group (`group_name`, `group_type`) without
+    the static attributes an ordinary Hue scene carries (brightness, speed, is_dynamic)."""
+    if state is None:
+        return False
+    attrs = state.attributes
+    return ("group_name" in attrs and "group_type" in attrs
+            and not any(a in attrs for a in HUE_STATIC_SCENE_ATTRIBUTES))
+
+
+def smart_scene(snapshot: Snapshot, light: str) -> str | None:
+    """The light's Hue smart scene (the first of its group's scenes that is one), None without."""
+    return next((s for s in group_scenes(snapshot, light) if is_smart_scene(snapshot.states.get(s))), None)
+
+
+def on_scene(snapshot: Snapshot, area_id: str, light: str) -> str | None:
+    """What a tap "on" activates for a target: the settings' scene for it while Home Assistant has
+    it, else the light's smart scene, else None (light.turn_on)."""
+    override = (knob_area(snapshot, area_id)["on_scenes"] or {}).get(light)
+    if isinstance(override, str) and override in snapshot.states:
+        return override
+    return smart_scene(snapshot, light)
+
+
+def target_scenes(snapshot: Snapshot, area_id: str, light: str) -> list[str]:
+    """A target's scenes: the room's light has the area's (area_scene_ids: the favourites, else all),
+    a zone its Hue group's (group_scenes)."""
+    if light == chosen_light(snapshot, area_id):
+        return area_scene_ids(snapshot, area_id)
+    return group_scenes(snapshot, light)
 
 def climate_sensors(snapshot: Snapshot, area_id: str) -> dict[str, str]:
     """The area's Climate & air readings, values key -> sensor: the home inputs' room's `climate` and
@@ -462,11 +546,9 @@ def build_model(snapshot: Snapshot, settings: KnobSettings, lang: str, *, room: 
         sound = area_sound(snapshot, room)
         if sound:
             model["sound"] = sound
-        if parts["light"]:
-            lamp = parts["light"]
-            scenes = [{"id": sid, "label": cuts.label(snapshot.states[sid].attributes.get("friendly_name") or sid)}
-                      for sid in area_scene_ids(snapshot, room)]
-            model["light"] = {"entity": lamp, "scenes": cuts.items(f"scenes of {lamp}", scenes, MAX_SCENES)}
+        targets = _light_targets(snapshot, room, lang, cuts)
+        if targets:
+            model["light"] = {"targets": targets}
         shortcuts = _shortcuts(snapshot, settings, room, cuts)
         if shortcuts:
             model["shortcuts"] = shortcuts
@@ -486,6 +568,22 @@ def build_model(snapshot: Snapshot, settings: KnobSettings, lang: str, *, room: 
     fit_model(model, cuts)
     cuts.log(logged_cuts)
     return model
+
+
+def _light_targets(snapshot: Snapshot, room: str, lang: str, cuts: _Cuts) -> list[dict]:
+    """The model's light targets: the room's light named by the room, each zone by its own name,
+    each with its scenes (cut to MAX_SCENES) and its on_scene."""
+    out = []
+    room_light = chosen_light(snapshot, room)
+    for lamp in cuts.items(f"light targets of {room}", light_targets(snapshot, room), MAX_TARGETS):
+        name = (_area_name(snapshot, room, lang) if lamp == room_light
+                else snapshot.states[lamp].attributes.get("friendly_name") or lamp)
+        scenes = [{"id": sid, "label": cuts.label(snapshot.states[sid].attributes.get("friendly_name") or sid)}
+                  for sid in target_scenes(snapshot, room, lamp)]
+        out.append({"entity": lamp, "label": cuts.label(str(name)),
+                    "scenes": cuts.items(f"scenes of {lamp}", scenes, MAX_SCENES),
+                    "on_scene": on_scene(snapshot, room, lamp)})
+    return out
 
 
 def _has_summary(parts: Mapping[str, Any]) -> bool:
@@ -513,21 +611,29 @@ def model_bytes(model: Mapping[str, Any]) -> int:
 
 
 def fit_model(model: dict, cuts: _Cuts) -> None:
-    """Keep the model within the knob's MAX_MODEL_BYTES, which refuses a larger one: cut the room's
-    last scene, then its last source, until it fits. Each cut is noted once; above
-    MODEL_WARN_BYTES a note says so."""
+    """Keep the model within the knob's MAX_MODEL_BYTES, which refuses a larger one: cut a scene of
+    the light target with the most scenes (the later one of equals), then the room's last source,
+    until it fits. Each cut is noted once; above MODEL_WARN_BYTES a note says so."""
     size = model_bytes(model)
-    before: dict[str, int] = {}
-    for section, key in (("light", "scenes"), ("media", "sources")):
-        entry = model.get(section)
-        while size > MAX_MODEL_BYTES and entry and entry[key]:
-            before.setdefault(section, len(entry[key]))
-            entry[key].pop()
-            size = model_bytes(model)
-    for section, count in before.items():
-        key = "scenes" if section == "light" else "sources"
-        cuts.notes.append(f"{key} of {model[section]['entity']}: {count} cut to "
-                          f"{len(model[section][key])} to fit the model in {MAX_MODEL_BYTES} bytes")
+    targets = (model.get("light") or {}).get("targets", [])
+    scenes_before: dict[str, int] = {}
+    while size > MAX_MODEL_BYTES and any(t["scenes"] for t in targets):
+        target = max(reversed(targets), key=lambda t: len(t["scenes"]))
+        scenes_before.setdefault(target["entity"], len(target["scenes"]))
+        target["scenes"].pop()
+        size = model_bytes(model)
+    for target in targets:
+        if target["entity"] in scenes_before:
+            cuts.notes.append(f"scenes of {target['entity']}: {scenes_before[target['entity']]} cut to "
+                              f"{len(target['scenes'])} to fit the model in {MAX_MODEL_BYTES} bytes")
+    media = model.get("media")
+    sources_before = len(media["sources"]) if media else 0
+    while size > MAX_MODEL_BYTES and media and media["sources"]:
+        media["sources"].pop()
+        size = model_bytes(model)
+    if media and len(media["sources"]) != sources_before:
+        cuts.notes.append(f"sources of {media['entity']}: {sources_before} cut to "
+                          f"{len(media['sources'])} to fit the model in {MAX_MODEL_BYTES} bytes")
     if size > MAX_MODEL_BYTES:
         cuts.notes.append(f"model still above {MAX_MODEL_BYTES} bytes after cutting scenes and sources: "
                           "the knob refuses it and keeps its previous model")

@@ -185,7 +185,7 @@ async def test_start_view_launcher_sends_launcher_values(hass):
     await go_online(ctx)
     values = ctx.knob.last("set_values")
     assert (values["area"], values["view"]) == (ctx.lounge.id, "launcher")
-    assert values["media"]["volume"] == 30 and values["light"]["on"] is True
+    assert values["media"]["volume"] == 30 and values["light"]["targets"][0]["on"] is True
     assert values["summary"]["media"] == {"state": "playing", "title": "Song A"}
 
 

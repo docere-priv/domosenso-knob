@@ -44,7 +44,8 @@ from .const import (
 from .dispatch import event_to_calls
 from .model import (
     GONE, Area, EntityState, KnobSettings, QuickAction, Snapshot, area_name, area_parts, area_player, area_scenes,
-    build_model, chosen_light, climate_sensors, comfort_room, ordered_area_ids, sound_sensors)
+    build_model, chosen_light, climate_sensors, comfort_room, group_scenes, ordered_area_ids, smart_scene,
+    sound_sensors, target_scenes)
 from .store import ACTION_DOMAINS, DEFAULTS, KnobStore, resolve, store_entities
 from .values import build_values
 
@@ -232,7 +233,11 @@ def snapshot_from_hass(hass: HomeAssistant, rooms: tuple, store: Mapping[str, An
     area, else its device's, unless the device is disabled."""
     devices = dr.async_get(hass)
     by_area: dict[str, list[str]] = {}
+    # The lights' and scenes' devices, hidden ones too: a Hue group's light and its scenes share one.
+    entity_devices: dict[str, str] = {}
     for entry in er.async_get(hass).entities.values():
+        if entry.device_id and entry.domain in ("light", "scene") and not entry.disabled_by:
+            entity_devices[entry.entity_id] = entry.device_id
         if entry.hidden_by or entry.disabled_by or entry.entity_category:
             continue
         device = devices.async_get(entry.device_id) if entry.device_id else None
@@ -244,7 +249,8 @@ def snapshot_from_hass(hass: HomeAssistant, rooms: tuple, store: Mapping[str, An
     areas = tuple(Area(a.id, a.name) for a in ar.async_get(hass).async_list_areas())
     return Snapshot(areas=areas, entities_by_area={k: tuple(v) for k, v in by_area.items()},
                     states=_States(hass), rooms=tuple(rooms), store=store, settings=settings,
-                    audio_boards={k: tuple(v) for k, v in audio_boards(hass).items()})
+                    audio_boards={k: tuple(v) for k, v in audio_boards(hass).items()},
+                    entity_devices=entity_devices)
 
 
 def model_entities(model: Mapping[str, Any]) -> set[str]:
@@ -255,9 +261,11 @@ def model_entities(model: Mapping[str, Any]) -> set[str]:
     if (model.get("sound") or {}).get("offset"):
         # The level itself is followed apart (KnobCoordinator._track_sound): it changes every second.
         out.add(model["sound"]["offset"])
-    if model.get("light"):
-        out.add(model["light"]["entity"])
-        out.update(s["id"] for s in model["light"].get("scenes", ()))
+    for target in (model.get("light") or {}).get("targets", ()):
+        out.add(target["entity"])
+        out.update(s["id"] for s in target["scenes"])
+        if target.get("on_scene"):
+            out.add(target["on_scene"])
     out.update(a["id"] for a in model.get("shortcuts", ()))
     return out
 
@@ -288,7 +296,7 @@ def room_sensors(rooms: tuple[Mapping[str, Any], ...]) -> set[str]:
 # The attributes the model reads (sources, scene and area labels, light groups); a change of any
 # other attribute changes only the values.
 MODEL_ATTRIBUTES = ("source_list", "supported_features", "friendly_name", "entity_id", "is_hue_group",
-                    "hue_type")
+                    "hue_type", "group_name", "group_type")
 
 
 def changes_model(old: Any, new: Any) -> bool:
@@ -902,7 +910,10 @@ class KnobCoordinator:
     def settings_choices(self) -> dict:
         """What the settings card offers: the knob's room ({id, name}, None without an area), the
         areas (with what each has), players, each area's scenes in the default order, the entities
-        a quick action can start, presence sensors."""
+        a quick action can start, presence sensors; for the Light app's zones and on-scenes: every
+        light (`lights`), the scenes each can offer (`scenes_by_light`: the knob room's light its
+        room's scenes, any other light its Hue group's; lights without any left out) and the smart
+        scene a tap "on" activates by default (`on_scene_defaults`, lights without one left out)."""
         snapshot = self._snapshot()
         lang = self._lang()
         room = self.knob_area()
@@ -918,12 +929,24 @@ class KnobCoordinator:
                 scenes[area_id] = [{"id": sid, "label": snapshot.states[sid].attributes.get("friendly_name") or sid}
                                    for sid in listed]
         ids = sorted(self.hass.states.async_entity_ids())
+        lights = [e for e in ids if e.startswith("light.")]
+        scenes_by_light, on_scene_defaults = {}, {}
+        for light in lights:
+            listed = target_scenes(snapshot, room, light) if room else group_scenes(snapshot, light)
+            if listed:
+                scenes_by_light[light] = [
+                    {"id": sid, "label": snapshot.states[sid].attributes.get("friendly_name") or sid} for sid in listed]
+            if found := smart_scene(snapshot, light):
+                on_scene_defaults[light] = found
         return {
             "knob_area": {"id": room, "name": area_name(snapshot, room, lang)} if room else None,
             "areas": areas,
             "players": [e for e in ids if e.startswith("media_player.")],
             "scenes": scenes,
             "actions_available": [e for e in ids if e.split(".", 1)[0] in ACTION_DOMAINS],
+            "lights": lights,
+            "scenes_by_light": scenes_by_light,
+            "on_scene_defaults": on_scene_defaults,
             "radar_candidates": [e for e in ids if e.startswith("binary_sensor.") and (
                 self.hass.states.get(e).attributes.get("device_class") in RADAR_CLASSES)],
         }

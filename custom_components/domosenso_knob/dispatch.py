@@ -5,11 +5,13 @@ Pure Python: nothing here imports Home Assistant. The coordinator makes the call
 The event data is `{knob, area, view, kind, target, value}`; `area` is the knob's room for every
 call (protocol v2: media, light and shortcuts are the room's own), so an event of another area,
 `_home` or v1's `_media` calls nothing.
-- `turn`: `value` is the absolute 0-100 after the knob's local step (views media and light);
-- `tap`: `target` is play | next | prev | enter (media) or toggle (view light: light.toggle);
+- `turn`: `value` is the absolute 0-100 after the knob's local step (views media and light; on
+  light `target` is the light target's entity id);
+- `tap`: `target` is play | next | prev | enter (media) or `toggle:<entity>` (view light: off ->
+  light.turn_off; on -> scene.turn_on of the target's `on_scene`, else light.turn_on);
 - `hold`, `swipe`: local navigation, no call;
 - `focus`: the new area and view, no call (the coordinator pushes values for it);
-- `action`: `target` is a shortcut's entity id, a scene id or "source:<name>".
+- `action`: `target` is a shortcut's entity id, a scene id of any light target or "source:<name>".
 """
 from __future__ import annotations
 
@@ -35,6 +37,7 @@ _ACTION_SERVICES: dict[str, tuple[str, dict]] = {
     "automation": ("trigger", {"skip_condition": False}),
 }
 SOURCE_PREFIX = "source:"
+TOGGLE_PREFIX = "toggle:"
 
 
 def _percent(value: Any) -> int | None:
@@ -78,22 +81,38 @@ def _media(event: Mapping[str, Any], model: Mapping[str, Any], states) -> list[C
     return []
 
 
+def _target(model: Mapping[str, Any], entity: Any) -> Mapping[str, Any] | None:
+    """The model's light target with this entity id, None for one the model does not offer."""
+    return next((t for t in (model.get("light") or {}).get("targets", ()) if t["entity"] == entity), None)
+
+
 def _light(event: Mapping[str, Any], model: Mapping[str, Any], states) -> list[Call]:
-    entry = model.get("light")
-    kind = event.get("kind")
-    if not entry or kind not in ("turn", "tap"):
+    kind, target = event.get("kind"), event.get("target")
+    if kind == "tap":
+        if not isinstance(target, str) or not target.startswith(TOGGLE_PREFIX):
+            return []
+        entry = _target(model, target[len(TOGGLE_PREFIX):])
+    elif kind == "turn":
+        entry = _target(model, target)
+    else:
+        return []
+    if entry is None:
         return []
     lamp = entry["entity"]
     state = _state(states, lamp)
     if state in GONE:
         return []
     if kind == "tap":
-        if event.get("target") != "toggle":
-            return []
-        # Turned on without a brightness, so the light's last brightness returns.
-        if state == "off":
-            return [("light", "turn_on", {"entity_id": lamp})]
-        return [("light", "turn_off", {"entity_id": lamp})]
+        if state != "off":
+            return [("light", "turn_off", {"entity_id": lamp})]
+        # On like the Hue remote: the target's scene for "on" (its smart scene), while it is
+        # available; else turned on without a brightness, so the light's last state returns.
+        # A scene's state is the time it was last activated: `unknown` (never since the start) is
+        # a scene to activate; only `unavailable` (or gone) is not.
+        scene = entry.get("on_scene")
+        if scene and _state(states, scene) != "unavailable":
+            return [("scene", "turn_on", {"entity_id": scene})]
+        return [("light", "turn_on", {"entity_id": lamp})]
     level = _percent(event.get("value"))
     if level is None:
         return []
@@ -152,8 +171,8 @@ def _action(event: Mapping[str, Any], model: Mapping[str, Any], states) -> list[
         if not entry or source not in entry.get("sources", ()) or _state(states, entry["entity"]) in GONE:
             return []
         return [("media_player", "select_source", {"entity_id": entry["entity"], "source": source})]
-    # Only what the model offered: a scene of the room's light, or a shortcut.
-    offered = {s["id"] for s in (model.get("light") or {}).get("scenes", ())}
+    # Only what the model offered: a scene of one of the light targets, or a shortcut.
+    offered = {s["id"] for t in (model.get("light") or {}).get("targets", ()) for s in t["scenes"]}
     offered.update(a["id"] for a in model.get("shortcuts", ()))
     domain = target.split(".", 1)[0]
     if target not in offered or domain not in _ACTION_SERVICES:

@@ -46,21 +46,20 @@ def test_values_volume_clamped(home):
 
 def test_values_light_on(home):
     v = values(home, "living_room", "light")
-    assert v["light"]["on"] is True
-    assert v["light"]["brightness"] == 67  # 171 / 255
-    assert v["light"]["scene"] == "scene.living_room_relax"
+    assert v["light"] == {"targets": [{"on": True, "brightness": 67,  # 171 / 255
+                                       "scene": "scene.living_room_relax"}]}
     assert "media" not in v
 
 
 def test_values_light_off(home):
-    light = values(home, "office", "light", room="office")["light"]
+    light = values(home, "office", "light", room="office")["light"]["targets"][0]
     assert light["on"] is False
     assert light["brightness"] == 0
 
 
 def test_values_light_on_without_brightness_attr(home):
     light = values(home, "living_room", "light",
-                   **{"light.living_room": ("on", {})})["light"]
+                   **{"light.living_room": ("on", {})})["light"]["targets"][0]
     assert light["on"] is True and light["brightness"] == 100
 
 
@@ -111,7 +110,7 @@ def test_values_overview_without_sensors(home):
 def test_values_room_views_only_for_the_room(home):
     # Media and Light are the knob's room's own: another area's media or light view shows nothing.
     assert values(home, "bedroom", "media")["media"] == {"state": "unavailable"}
-    assert values(home, "office", "light")["light"] == {"on": False, "brightness": 0, "scene": None}
+    assert values(home, "office", "light")["light"] == {"targets": []}
 
 
 def test_values_overview_names_home_rooms_player(home):
@@ -127,13 +126,9 @@ def test_values_now_playing_equals_media(home):
     assert now["media"] == media["media"] and now["area"] == media["area"]
 
 
-def test_values_scenes_equals_light(home):
-    light = values(home, "living_room", "light")
-    scenes = values(home, "living_room", "scenes")
-    assert scenes["view"] == "scenes"
-    assert scenes["light"] == light["light"]
-    # Another area has no scenes view of its own either.
-    assert values(home, "office", "scenes")["light"] == {"on": False, "brightness": 0, "scene": None}
+def test_values_scenes_view_is_gone(home):
+    # Scenes open from the Light page's scene line now: no Scenes subpage, no values of its own.
+    assert "light" not in values(home, "living_room", "scenes")
 
 
 def test_launcher_values_include_overview(home):

@@ -83,7 +83,8 @@ def test_model_v2_room_scoped():
         "room": {"id": "living_room", "label": "Living Room", "climate": True},
         "apps": ["shortcuts", "media", "light", "home"],
         "media": {"entity": "media_player.x", "sources": ["TV", "Radio"]},
-        "light": {"entity": "light.x", "scenes": [{"id": "scene.x", "label": "Evening"}]},
+        "light": {"targets": [{"entity": "light.x", "label": "Living Room", "on_scene": None,
+                               "scenes": [{"id": "scene.x", "label": "Evening"}]}]},
         "shortcuts": [{"id": "script.tv_on", "label": "TV", "icon": "mdi:television", "confirm": False}],
         "home": [{"id": "_home", "label": "Apartment"}, {"id": "kitchen", "label": "Kitchen"}],
     }
@@ -147,7 +148,7 @@ def test_dispatch_volume_targets_room_player():
     # The pseudo-area of v1 and other rooms call nothing.
     for area in ("_media", "kitchen", "_home"):
         assert event_to_calls({**turn, "area": area}, model, SETTINGS, states=snap.states) == []
-    light = {"area": "living_room", "view": "light", "kind": "turn", "target": "", "value": "0"}
+    light = {"area": "living_room", "view": "light", "kind": "turn", "target": "light.x", "value": "0"}
     assert event_to_calls(light, model, SETTINGS, states=snap.states) == [
         ("light", "turn_off", {"entity_id": "light.x"})]
     run = {"area": "living_room", "view": "shortcuts", "kind": "action", "target": "script.tv_on", "value": "0"}
@@ -204,7 +205,7 @@ def test_launcher_values_bundle_summary_media_light():
         "area": "living_room", "view": "launcher",
         "summary": {"temp": 21.5, "media": {"state": "idle"}, "light": {"on": True, "brightness": 50}},
         "media": {"state": "idle", "volume": 20},
-        "light": {"on": True, "brightness": 50, "scene": None},
+        "light": {"targets": [{"on": True, "brightness": 50, "scene": None}]},
     }
     # Only the parts the room has.
     bare = home(entities_by_area={"living_room": ["light.x"]})

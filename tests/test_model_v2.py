@@ -199,6 +199,7 @@ def test_launcher_values_bundle_summary_media_light():
     snap = home()
     model = build_model(snap, SETTINGS, "en", room="living_room")
     values = build_values(snap, model, "living_room", "launcher")
+    assert values.pop("overview") == build_values(snap, model, "_home", "overview")["overview"]
     assert values == {
         "area": "living_room", "view": "launcher",
         "summary": {"temp": 21.5, "media": {"state": "idle"}, "light": {"on": True, "brightness": 50}},
@@ -208,7 +209,7 @@ def test_launcher_values_bundle_summary_media_light():
     # Only the parts the room has.
     bare = home(entities_by_area={"living_room": ["light.x"]})
     values = build_values(bare, build_model(bare, SETTINGS, "en", room="living_room"), "living_room", "launcher")
-    assert set(values) == {"area", "view", "summary", "light"}
+    assert set(values) == {"area", "view", "summary", "overview", "light"}
 
 
 def test_start_view_options_and_migration():

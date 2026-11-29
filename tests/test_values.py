@@ -134,3 +134,9 @@ def test_values_scenes_equals_light(home):
     assert scenes["light"] == light["light"]
     # Another area has no scenes view of its own either.
     assert values(home, "office", "scenes")["light"] == {"on": False, "brightness": 0, "scene": None}
+
+
+def test_launcher_values_include_overview(home):
+    launcher = values(home, "living_room", "launcher")
+    overview = values(home, "_home", "overview")
+    assert launcher["overview"] == overview["overview"]

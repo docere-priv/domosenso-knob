@@ -195,6 +195,25 @@ def _summary(snapshot: Snapshot, model: dict, area: str) -> dict:
     return out
 
 
+def _overview(snapshot: Snapshot, model: dict) -> dict:
+    """The home overview: the `_home` view's values, also carried by the launcher (its Home preview)."""
+    player = _overview_player(snapshot, model)
+    out = {
+        "temp": _reading(snapshot, "climate", "temperature"),
+        "co2": _reading(snapshot, "air", "co2"),
+        "aq": _reading(snapshot, "air", "score"),
+        # `player` (the room's label) and `player_state` let the knob translate the state
+        # through the model's strings; `playing` ("<room> · <state>", untranslated) stays for
+        # older firmware.
+        "playing": f"{player[0]} · {player[1]}" if player else None,
+        "player": player[0] if player else None,
+        "player_state": player[1] if player else None,
+    }
+    if player and player[2]:
+        out["title"] = player[2]
+    return out
+
+
 def build_values(snapshot: Snapshot, model: dict, area: str, view: str) -> dict:
     """The values of one view: only the keys it needs, plus `overview` for the home entry.
 
@@ -204,22 +223,10 @@ def build_values(snapshot: Snapshot, model: dict, area: str, view: str) -> dict:
     out: dict[str, Any] = {"area": area, "view": view}
     room = _room_id(model)
     if area == HOME_ID:
-        player = _overview_player(snapshot, model)
-        out["overview"] = {
-            "temp": _reading(snapshot, "climate", "temperature"),
-            "co2": _reading(snapshot, "air", "co2"),
-            "aq": _reading(snapshot, "air", "score"),
-            # `player` (the room's label) and `player_state` let the knob translate the state
-            # through the model's strings; `playing` ("<room> · <state>", untranslated) stays for
-            # older firmware.
-            "playing": f"{player[0]} · {player[1]}" if player else None,
-            "player": player[0] if player else None,
-            "player_state": player[1] if player else None,
-        }
-        if player and player[2]:
-            out["overview"]["title"] = player[2]
+        out["overview"] = _overview(snapshot, model)
     elif view == LAUNCHER_VIEW and area == room:
         out["summary"] = _summary(snapshot, model, area)
+        out["overview"] = _overview(snapshot, model)
         if "media" in model:
             out["media"] = _media(snapshot, model["media"]["entity"])
         if "light" in model:

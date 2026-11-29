@@ -752,9 +752,11 @@ class KnobCoordinator:
         if kind == KIND_HELLO:
             self._on_hello(data.get("target"))
             return
-        if isinstance(area, str) and area:
-            self._focus = (area, view if isinstance(view, str) else "")
         if kind == "focus":
+            # Only a focus moves the focus: a turn or tap names the view its action belongs to
+            # (Sound's volume turn says media, Now playing's tap says media), not the screen shown.
+            if isinstance(area, str) and area:
+                self._focus = (area, view if isinstance(view, str) else "")
             self._last_values = None  # a new focus: the knob waits for this view's values
             if (view == SOUND_VIEW and self._sound.entity and not self._sound.seeded
                     and not self._seeding):

@@ -278,3 +278,23 @@ async def test_icons_loaded_without_blocking(hass, hass_ws_client):
     client = await hass_ws_client(hass)
     msg = await ws(client, type="domosenso_knob/settings", entry_id=setup.entry.entry_id)
     assert msg["result"]["icons"] == loaded
+
+
+async def test_a_late_smart_scene_state_reaches_the_model(setup, hass_ws_client):
+    """At a Hue start the scenes' states can come after the light's: a scene on a target's device
+    is followed before it has a state, and its arrival rebuilds the model."""
+    hass = setup.hass
+    sofa, (daylight,) = hue_group(hass, "Sofa nook", "zone", "sofa_nook", [("sofa_daylight", True)])
+    attrs = dict(hass.states.get(daylight).attributes)
+    hass.states.async_remove(daylight)  # registered, no state yet
+    await go_online(setup)
+    await later(hass, 1)
+    client = await hass_ws_client(hass)
+    msg = await ws(client, type="domosenso_knob/settings/update", entry_id=setup.entry.entry_id,
+                   patch={"areas": {setup.lounge.id: {"zones": [sofa]}}})
+    assert msg["success"], msg
+    assert setup.knob.last("set_model")["light"]["targets"][1]["on_scene"] is None
+    hass.states.async_set(daylight, "unknown", attrs)
+    await hass.async_block_till_done()
+    await later(hass, 1)
+    assert setup.knob.last("set_model")["light"]["targets"][1]["on_scene"] == daylight

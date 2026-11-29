@@ -335,12 +335,13 @@ def group_scenes(snapshot: Snapshot, light: str) -> list[str]:
 
 
 def is_smart_scene(state: EntityState | None) -> bool:
-    """A Hue smart scene (time of day): a scene of a Hue group (`group_name`, `group_type`) without
-    the static attributes an ordinary Hue scene carries (brightness, speed, is_dynamic)."""
+    """A Hue smart scene (time of day): a scene of a Hue group (`group_name`, `group_type`) with
+    `is_active` (only smart scenes carry it) and without the static attributes an ordinary Hue
+    scene carries (brightness, speed, is_dynamic)."""
     if state is None:
         return False
     attrs = state.attributes
-    return ("group_name" in attrs and "group_type" in attrs
+    return ("group_name" in attrs and "group_type" in attrs and "is_active" in attrs
             and not any(a in attrs for a in HUE_STATIC_SCENE_ATTRIBUTES))
 
 

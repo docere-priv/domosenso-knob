@@ -211,7 +211,7 @@ behind them; `home` the overview (`_home`) then the other rooms with something t
 room's `launcher` values bundle its summary with its player's and light's values; `carousel`
 values are a room's summary, `_home` the overview.
 
-Limits: 12 shortcuts per list (24 in all), 16 Home entries, 24 scenes and 8 sources, 48
+Limits: 12 shortcuts per list (24 in all), 16 Home entries, 6 light targets with 24 scenes each, 8 sources, 48
 characters per label (a source name travels whole, for `select_source`; the knob cuts it for
 display), a model of at most 32768 bytes as sent. Above 24576 bytes the integration warns; above
 32768 it cuts scenes, then sources, until the model fits, and logs the cut once. Values are sent

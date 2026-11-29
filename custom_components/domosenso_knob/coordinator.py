@@ -557,13 +557,24 @@ class KnobCoordinator:
         radar = self.store_data["radar"]["entity_id"]
         wanted = (model_entities(self.model) | {ROOMS_ENTITY} | room_sensors(self._rooms())
                   | (store_entities(self.store_data) - {radar}) | self._home_entities()
-                  | self._sound_offset())
+                  | self._sound_offset() | self._target_device_scenes())
         if wanted == self._watched_model:
             return
         if self._unsub_models:
             self._unsub_models()
         self._watched_model = wanted
         self._unsub_models = async_track_state_change_event(self.hass, sorted(wanted), self._on_model_state)
+
+    def _target_device_scenes(self) -> set[str]:
+        """Every scene on a light target's device, with a state or not: at a Hue start or reload the
+        scenes' states can arrive after the light's, and a target's smart scene (its on_scene) and
+        group scenes then appear only with that state (its arrival rebuilds the model)."""
+        targets = {t["entity"] for t in (self.model.get("light") or {}).get("targets", ())}
+        if not targets:
+            return set()
+        devices = self._snapshot().entity_devices
+        wanted = {devices[t] for t in targets if t in devices}
+        return {e for e, d in devices.items() if d in wanted and e.startswith("scene.")}
 
     def _sound_offset(self) -> set[str]:
         """The offset sensor of the room's board, even while the model leaves it out (no number):

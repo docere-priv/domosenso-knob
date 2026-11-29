@@ -152,6 +152,12 @@ def test_smart_scene_by_group_name_without_devices():
     assert smart_scene(snapshot_from_dict(data), "light.den") is None
 
 
+def test_smart_scene_needs_is_active():
+    # Without the static attributes but without is_active either: not a smart scene.
+    s = snap(scene__den_daylight=st("unknown", group_name="Den", group_type="room", name="Daylight"))
+    assert smart_scene(s, "light.den") is None
+
+
 def test_no_smart_scene():
     data = raw()
     del data["states"]["scene.den_daylight"]

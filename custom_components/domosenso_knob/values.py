@@ -4,10 +4,11 @@ Pure Python: nothing here imports Home Assistant.
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
-from .const import AIR_FALLING, AIR_LIMIT, COMFORT_LIMIT, HOME_ID, LAUNCHER_VIEW
+from .const import AIR_FALLING, AIR_LIMIT, COMFORT_LIMIT, HOME_ID, LAUNCHER_VIEW, SOUND_VIEW
 from .model import GONE, EntityState, Snapshot, area_parts, climate_sensors, comfort_room
 
 
@@ -214,8 +215,33 @@ def _overview(snapshot: Snapshot, model: dict) -> dict:
     return out
 
 
-def build_values(snapshot: Snapshot, model: dict, area: str, view: str) -> dict:
+def _sound(snapshot: Snapshot, entry: dict | None, samples: Sequence[float]) -> dict:
+    """The sound view: the level now, min, avg (the mean of the samples) and max of `samples` (the
+    level's readings of the last 15 minutes, in dBFS), in dB SPL while the offset has a number, else
+    in dBFS; each rounded to 0.1, null without a number. `online`: the level sensor has a state."""
+    entry = entry or {}
+    level = snapshot.states.get(entry.get("entity", ""))
+    offset = _number(snapshot.states.get(entry["offset"])) if entry.get("offset") else None
+    shift = float(offset) if offset is not None else 0.0
+    now = _number(level)
+
+    def show(value: float | None) -> float | None:
+        return round(value + shift, 1) if value is not None else None
+
+    samples = [float(s) for s in samples]
+    return {"now": show(float(now) if now is not None else None),
+            "min": show(min(samples) if samples else None),
+            "avg": show(sum(samples) / len(samples) if samples else None),
+            "max": show(max(samples) if samples else None),
+            "unit": "dB" if offset is not None else "dBFS",
+            "online": level is not None and level.state not in GONE}
+
+
+def build_values(snapshot: Snapshot, model: dict, area: str, view: str, *,
+                 sound_samples: Sequence[float] = ()) -> dict:
     """The values of one view: only the keys it needs, plus `overview` for the home entry.
+
+    `sound_samples`: the room's level readings of the last 15 minutes (dBFS), for the sound view.
 
     The room's `launcher` bundles its summary (the launcher's centre) with its player's and its
     light's values (the ring's live states), the parts it has. `media` and `light` are the room's
@@ -235,6 +261,10 @@ def build_values(snapshot: Snapshot, model: dict, area: str, view: str) -> dict:
         # now_playing (the focus view of the Media app's first subpage) shows what media shows.
         # Media follows the room's own player only.
         out["media"] = _media(snapshot, model["media"]["entity"] if area == room and "media" in model else None)
+    elif view == SOUND_VIEW:
+        # The Media app's Sound subpage: the room's own board only.
+        out["sound"] = _sound(snapshot, model.get("sound") if area == room else None,
+                              sound_samples if area == room else ())
     elif view == "climate":
         out["climate"] = _climate(snapshot, area)
     elif view == "carousel":

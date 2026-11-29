@@ -17,8 +17,11 @@ import asyncio
 import copy
 import json
 import logging
-from collections.abc import Callable, Iterator, Mapping
+from bisect import insort
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import replace
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -29,17 +32,19 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.util import dt as dt_util
 
 from .const import (
-    ACTION_SET_MODEL, ACTION_SET_SCREEN, ACTION_SET_SETTINGS, ACTION_SET_VALUES, CONF_DEVICE_ID, CONF_ROOMS,
-    AIR_LIMIT, COMFORT_LIMIT, DEBOUNCE_S, DOMAIN, EVENT_INPUT, HOME_ID, HOME_VIEW, LAUNCHER_VIEW, OPT_ACTIVE_LEVEL,
+    ACTION_SET_MODEL, ACTION_SET_SCREEN, ACTION_SET_SETTINGS, ACTION_SET_VALUES, AUDIO_LEVEL_NAME,
+    AUDIO_LEVEL_UNIQUE_SUFFIX, AUDIO_MANUFACTURER, AUDIO_MODELS, CONF_DEVICE_ID, CONF_ROOMS, SOUND_PUSH_S,
+    SOUND_VIEW, SOUND_WINDOW_S, AIR_LIMIT, COMFORT_LIMIT, DEBOUNCE_S, DOMAIN, EVENT_INPUT, HOME_ID, HOME_VIEW, LAUNCHER_VIEW, OPT_ACTIVE_LEVEL,
     OPT_BRIGHTNESS_STEP, OPT_DIM_AFTER, OPT_DIM_LEVEL, OPT_OFF_AFTER, OPT_START_VIEW, OPT_VOLUME_STEP,
     OPT_WIFI_OFF_AFTER, POCKET_STORE_KEY, PROTOCOL_VERSION, ROOMS_ATTRIBUTE, ROOMS_ENTITY, START_LAST,
     START_LAUNCHER, START_VIEWS)
 from .dispatch import event_to_calls
 from .model import (
     GONE, Area, EntityState, KnobSettings, QuickAction, Snapshot, area_name, area_parts, area_player, area_scenes,
-    build_model, chosen_light, climate_sensors, comfort_room, ordered_area_ids)
+    build_model, chosen_light, climate_sensors, comfort_room, ordered_area_ids, sound_sensors)
 from .store import ACTION_DOMAINS, DEFAULTS, KnobStore, resolve, store_entities
 from .values import build_values
 
@@ -120,6 +125,96 @@ class _States(Mapping[str, EntityState]):
         return self._hass.states.async_entity_ids_count()
 
 
+def _esphome_node(hass: HomeAssistant, device: dr.DeviceEntry) -> str | None:
+    """The ESPHome hostname of a device (its ESPHome config entry's device_name)."""
+    for entry_id in device.config_entries:
+        entry = hass.config_entries.async_get_entry(entry_id)
+        if entry is not None and entry.domain == ESPHOME and entry.data.get("device_name"):
+            return str(entry.data["device_name"])
+    return None
+
+
+def audio_boards(hass: HomeAssistant) -> dict[str, list[dict]]:
+    """area id -> the audio-sensor boards in it: the ESPHome devices of the audio-sensor projects
+    (manufacturer domosenso, model audio-sensor or audio-sensor-pdm) placed in an area and not
+    disabled, each with its Sound level sensor (by its firmware name, else by its unique id's end;
+    None when it has none enabled) and its hostname. In device registry order."""
+    entities = er.async_get(hass)
+    out: dict[str, list[dict]] = {}
+    for device in dr.async_get(hass).devices.values():
+        if (device.manufacturer != AUDIO_MANUFACTURER or device.model not in AUDIO_MODELS or not device.area_id
+                or device.disabled_by):
+            continue
+        sensors = [e for e in er.async_entries_for_device(entities, device.id)
+                   if e.platform == ESPHOME and e.domain == "sensor" and not e.disabled_by]
+        level = next((e.entity_id for e in sensors if e.original_name == AUDIO_LEVEL_NAME),
+                     next((e.entity_id for e in sensors if e.unique_id.endswith(AUDIO_LEVEL_UNIQUE_SUFFIX)), None))
+        out.setdefault(device.area_id, []).append({"level": level, "node": _esphome_node(hass, device)})
+    return out
+
+
+class SoundWindow:
+    """The level's readings (dBFS) of the last SOUND_WINDOW_S seconds, in time order, for one
+    sensor: live state changes plus the recorder's history (seed)."""
+
+    def __init__(self, entity: str | None = None, span_s: float = SOUND_WINDOW_S) -> None:
+        self.entity = entity
+        self._span = timedelta(seconds=span_s)
+        self._samples: deque[tuple[datetime, float]] = deque()
+
+    def add(self, when: datetime, value: float) -> None:
+        if self._samples and when < self._samples[-1][0]:
+            self.seed([(when, value)])
+            return
+        if self._samples and self._samples[-1][0] == when:
+            return
+        self._samples.append((when, value))
+
+    def seed(self, samples: Iterable[tuple[datetime, float]]) -> None:
+        """Merge readings from the history: in time order, one per instant."""
+        merged = list(self._samples)
+        seen = {when for when, _ in merged}
+        for when, value in samples:
+            if when not in seen:
+                seen.add(when)
+                insort(merged, (when, value), key=lambda s: s[0])
+        self._samples = deque(merged)
+
+    def values(self, now: datetime) -> list[float]:
+        """The readings within the window that ends at `now` (older ones are dropped)."""
+        start = now - self._span
+        while self._samples and self._samples[0][0] < start:
+            self._samples.popleft()
+        return [value for when, value in self._samples if when <= now]
+
+
+def _reading(state: Any) -> float | None:
+    """A level state's number, None for unavailable, unknown or text."""
+    if state is None or state.state in GONE:
+        return None
+    try:
+        return float(state.state)
+    except (TypeError, ValueError):
+        return None
+
+
+def recorder_history(hass: HomeAssistant, entity_id: str, start: datetime) -> list[tuple[datetime, float]]:
+    """The recorder's readings of `entity_id` since `start`; [] without a recorder. Blocking (a
+    database read): runs in an executor job."""
+    try:
+        from homeassistant.components.recorder import history  # noqa: PLC0415
+        from homeassistant.helpers.recorder import get_instance  # noqa: PLC0415
+
+        get_instance(hass)  # KeyError without a recorder
+        found = history.state_changes_during_period(hass, start, None, entity_id, no_attributes=True,
+                                                    include_start_time_state=False)
+    except Exception as err:  # noqa: BLE001 - no recorder, a recorder error: an empty start
+        _LOGGER.debug("Knob: no recorder history for %s: %s", entity_id, err)
+        return []
+    return [(state.last_updated, value) for state in found.get(entity_id, ())
+            if (value := _reading(state)) is not None]
+
+
 def snapshot_from_hass(hass: HomeAssistant, rooms: tuple, store: Mapping[str, Any] | None,
                        settings: Mapping[str, Any] | None = None) -> Snapshot:
     """The Snapshot the core needs: shown entities by area, as Pocket's home-model.js places them
@@ -138,7 +233,8 @@ def snapshot_from_hass(hass: HomeAssistant, rooms: tuple, store: Mapping[str, An
             by_area.setdefault(area, []).append(entry.entity_id)
     areas = tuple(Area(a.id, a.name) for a in ar.async_get(hass).async_list_areas())
     return Snapshot(areas=areas, entities_by_area={k: tuple(v) for k, v in by_area.items()},
-                    states=_States(hass), rooms=tuple(rooms), store=store, settings=settings)
+                    states=_States(hass), rooms=tuple(rooms), store=store, settings=settings,
+                    audio_boards={k: tuple(v) for k, v in audio_boards(hass).items()})
 
 
 def model_entities(model: Mapping[str, Any]) -> set[str]:
@@ -146,6 +242,9 @@ def model_entities(model: Mapping[str, Any]) -> set[str]:
     out: set[str] = set()
     if model.get("media"):
         out.add(model["media"]["entity"])
+    if (model.get("sound") or {}).get("offset"):
+        # The level itself is followed apart (KnobCoordinator._track_sound): it changes every second.
+        out.add(model["sound"]["offset"])
     if model.get("light"):
         out.add(model["light"]["entity"])
         out.update(s["id"] for s in model["light"].get("scenes", ()))
@@ -253,11 +352,17 @@ class KnobCoordinator:
         self._watched_radar: str | None = None
         self._watched_model: set[str] = set()
         self._watched_own: set[str] = set()
+        # The knob's room's sound level: its rolling window, and its own listener.
+        self._sound = SoundWindow()
+        self._unsub_sound: Callable[[], None] | None = None
         self._send_lock = asyncio.Lock()
         self._values_debouncer = Debouncer(hass, _LOGGER, cooldown=DEBOUNCE_S, immediate=False,
                                            function=self._async_push_values)
         self._model_debouncer = Debouncer(hass, _LOGGER, cooldown=DEBOUNCE_S, immediate=False,
                                           function=self._async_refresh_model)
+        # The sound view: the first change goes out at once, then at most one per SOUND_PUSH_S.
+        self._sound_debouncer = Debouncer(hass, _LOGGER, cooldown=SOUND_PUSH_S, immediate=True,
+                                          function=self._async_push_values)
 
     def _task(self, coro, name: str) -> None:
         """A task owned by the config entry, so it is cancelled when the entry unloads."""
@@ -314,12 +419,13 @@ class KnobCoordinator:
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
-        for unsub in (self._unsub_models, self._unsub_own, self._unsub_radar):
+        for unsub in (self._unsub_models, self._unsub_own, self._unsub_radar, self._unsub_sound):
             if unsub:
                 unsub()
-        self._unsub_models = self._unsub_own = self._unsub_radar = None
+        self._unsub_models = self._unsub_own = self._unsub_radar = self._unsub_sound = None
         self._values_debouncer.async_shutdown()
         self._model_debouncer.async_shutdown()
+        self._sound_debouncer.async_shutdown()
 
     @callback
     def async_add_listener(self, update: Callable[[], None]) -> Callable[[], None]:
@@ -427,15 +533,69 @@ class KnobCoordinator:
     def _track_model(self) -> None:
         # The rooms sensor changes the model; the rooms' sensors change the overview.
         # The settings' own entities: a gone override or action that comes back changes the model.
+        self._track_sound()
         radar = self.store_data["radar"]["entity_id"]
         wanted = (model_entities(self.model) | {ROOMS_ENTITY} | room_sensors(self._rooms())
-                  | (store_entities(self.store_data) - {radar}) | self._home_entities())
+                  | (store_entities(self.store_data) - {radar}) | self._home_entities()
+                  | self._sound_offset())
         if wanted == self._watched_model:
             return
         if self._unsub_models:
             self._unsub_models()
         self._watched_model = wanted
         self._unsub_models = async_track_state_change_event(self.hass, sorted(wanted), self._on_model_state)
+
+    def _sound_offset(self) -> set[str]:
+        """The offset sensor of the room's board even while it has no number (the model leaves it
+        out then): its first number rebuilds the model in dB SPL."""
+        room = (self.model.get("room") or {}).get("id")
+        if "sound" not in self.model or not room:
+            return set()
+        found = sound_sensors(self._snapshot(), room)
+        return {found[1]} if found and found[1] else set()
+
+    def _track_sound(self) -> None:
+        """Follow the model's level sensor: a new one starts a new window with its current reading
+        and the recorder's last 15 minutes."""
+        wanted = (self.model.get("sound") or {}).get("entity")
+        if wanted == self._sound.entity:
+            return
+        if self._unsub_sound:
+            self._unsub_sound()
+            self._unsub_sound = None
+        self._sound = SoundWindow(wanted)
+        if not wanted:
+            return
+        self._unsub_sound = async_track_state_change_event(self.hass, [wanted], self._on_sound_state)
+        state = self.hass.states.get(wanted)
+        if (value := _reading(state)) is not None:
+            self._sound.add(state.last_updated, value)
+        self._task(self._async_seed_sound(self._sound), "sound history")
+
+    async def _async_seed_sound(self, window: SoundWindow) -> None:
+        """The recorder's readings of the window's span, read in an executor job (the recorder's
+        own when there is one), merged into the window unless the sensor has changed meanwhile."""
+        start = dt_util.utcnow() - timedelta(seconds=SOUND_WINDOW_S)
+        try:
+            from homeassistant.helpers.recorder import get_instance  # noqa: PLC0415
+
+            run = get_instance(self.hass).async_add_executor_job
+        except Exception:  # noqa: BLE001 - no recorder: Home Assistant's executor
+            run = self.hass.async_add_executor_job
+        samples = await run(recorder_history, self.hass, window.entity, start)
+        if window is self._sound and samples:
+            window.seed(samples)
+            if self._current_focus()[1] == SOUND_VIEW:
+                self._sound_debouncer.async_schedule_call()
+
+    @callback
+    def _on_sound_state(self, event: Event) -> None:
+        """A level reading: into the window; pushed only while the knob shows the sound view."""
+        new = event.data.get("new_state")
+        if (value := _reading(new)) is not None:
+            self._sound.add(new.last_updated, value)
+        if self._current_focus() == ((self.model.get("room") or {}).get("id"), SOUND_VIEW):
+            self._sound_debouncer.async_schedule_call()
 
     def _home_entities(self) -> set[str]:
         """What the summaries and Climate & air screens show beyond the room's own model entities:
@@ -614,7 +774,8 @@ class KnobCoordinator:
         if area == HOME_ID:
             return (area, view)
         if area == room:
-            needs = {"media": "media" in model, "light": "light" in model, "climate": model["room"]["climate"]}
+            needs = {"media": "media" in model, "light": "light" in model, "climate": model["room"]["climate"],
+                     SOUND_VIEW: "sound" in model}
             if needs.get(view, True):
                 return (area, view)
             return (room, LAUNCHER_VIEW)
@@ -648,7 +809,8 @@ class KnobCoordinator:
     async def _async_send_values(self) -> None:
         """The values of the current focus, unless the knob already has exactly these."""
         area, view = self._current_focus()
-        values = build_values(self._snapshot(), self.model, area, view)
+        samples = self._sound.values(dt_util.utcnow()) if view == SOUND_VIEW else ()
+        values = build_values(self._snapshot(), self.model, area, view, sound_samples=samples)
         if values == self._last_values:
             return
         if await self._async_send(ACTION_SET_VALUES, "values", values):

@@ -132,6 +132,25 @@ POCKET_STORE_KEY = "domosenso-pocket-home"
 # Pushes to the knob wait this long for more changes.
 DEBOUNCE_S = 0.25
 
+# The room's sound level (catalog, components/audio-sensor): its boards are ESPHome devices whose
+# `project:` (domosenso.audio-sensor, domosenso.audio-sensor-pdm) HA's ESPHome integration splits
+# into manufacturer and model; the Sound level sensor (dBFS) by its firmware name, else by the end
+# of its ESPHome unique id; the per-board SPL offset (dBFS -> dB SPL) is a template sensor
+# `sensor.<prefix>_spl_offset` with the attributes component and area. The hostname is
+# `audio-sensor-<room>`, and <prefix> defaults to <room> with "_".
+AUDIO_MANUFACTURER = "domosenso"
+AUDIO_MODELS = ("audio-sensor", "audio-sensor-pdm")
+AUDIO_LEVEL_NAME = "Sound level"
+AUDIO_LEVEL_UNIQUE_SUFFIX = "-sensor-sound_level"
+AUDIO_NODE_PREFIX = "audio-sensor-"
+AUDIO_COMPONENT = "audio-sensor"
+AUDIO_OFFSET = "sensor.{prefix}_spl_offset"
+SOUND_VIEW = "sound"
+# The sound view's min, avg and max: the level's samples of the last 15 minutes, rolling.
+SOUND_WINDOW_S = 15 * 60
+# The sound view follows each level change, at most twice a second.
+SOUND_PUSH_S = 0.5
+
 # The home inputs' rooms, rendered by the catalog's knob component into a template sensor:
 # state = the number of rooms, attribute `rooms` = the rooms list (model.Snapshot.rooms's shape).
 ROOMS_ENTITY = "sensor.knob_home_rooms"

@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .const import (
-    APPS, CLIMATE_DEVICE_CLASSES, CLIMATE_READINGS, HOME_ID, MAX_ACTIONS, MAX_HOME, MAX_LABEL, MAX_MODEL_BYTES,
+    APPS, AUDIO_COMPONENT, AUDIO_NODE_PREFIX, AUDIO_OFFSET, CLIMATE_DEVICE_CLASSES, CLIMATE_READINGS, HOME_ID, MAX_ACTIONS, MAX_HOME, MAX_LABEL, MAX_MODEL_BYTES,
     MAX_SCENES, MAX_SHORTCUTS, MAX_SOURCES, MODEL_WARN_BYTES, PROTOCOL_VERSION, STRINGS, VIEWS)
 
 _LOGGER = logging.getLogger(__name__)
@@ -53,6 +53,8 @@ class Snapshot:
     store: Pocket's home store (home-store.js) or None.
     settings: the knob's per-room settings (store.py's data, gone entities already back to their
         defaults: store.resolve) or None for all defaults.
+    audio_boards: area id -> the audio-sensor boards in it (the adapter finds them in the device
+        registry), each `{level: <its Sound level sensor>, node: <its ESPHome hostname>|None}`.
     """
 
     areas: tuple[Area, ...] = ()
@@ -61,6 +63,7 @@ class Snapshot:
     rooms: tuple[Mapping[str, Any], ...] = ()
     store: Mapping[str, Any] | None = None
     settings: Mapping[str, Any] | None = None
+    audio_boards: Mapping[str, Sequence[Mapping[str, Any]]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -94,6 +97,7 @@ def snapshot_from_dict(raw: Mapping[str, Any]) -> Snapshot:
         rooms=tuple(raw.get("rooms", [])),
         store=raw.get("store"),
         settings=raw.get("settings"),
+        audio_boards={k: tuple(v) for k, v in raw.get("audio_boards", {}).items()},
     )
 
 
@@ -295,6 +299,54 @@ def climate_sensors(snapshot: Snapshot, area_id: str) -> dict[str, str]:
     return {key: found[key] for key in CLIMATE_READINGS if key in found}
 
 
+def _is_number(state: EntityState | None) -> bool:
+    if state is None or state.state in GONE:
+        return False
+    try:
+        float(state.state)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def sound_sensors(snapshot: Snapshot, area_id: str) -> tuple[str, str | None] | None:
+    """(level sensor, offset sensor or None) of the area's audio-sensor board, None without one.
+
+    The board: the first in the area with a Sound level sensor. Its offset: the audio-sensor
+    template sensor `sensor.*_spl_offset` whose `area` attribute is the area's name, else
+    `sensor.<room>_spl_offset` where `audio-sensor-<room>` is the board's hostname (the component's
+    default id_prefix). Found whether or not it has a number now (the caller watches it)."""
+    board = next((b for b in snapshot.audio_boards.get(area_id, ()) if b.get("level")), None)
+    if board is None:
+        return None
+    name = next((a.name for a in snapshot.areas if a.id == area_id), None)
+    offset = None
+    if name:
+        wanted = name.casefold()
+        offset = next((e for e in snapshot.states if e.startswith("sensor.") and e.endswith("_spl_offset")
+                       and snapshot.states[e].attributes.get("component") == AUDIO_COMPONENT
+                       and str(snapshot.states[e].attributes.get("area", "")).casefold() == wanted), None)
+    node = board.get("node")
+    if offset is None and isinstance(node, str) and node.startswith(AUDIO_NODE_PREFIX):
+        guess = AUDIO_OFFSET.format(prefix=node.removeprefix(AUDIO_NODE_PREFIX).replace("-", "_"))
+        offset = guess if guess in snapshot.states else None
+    return board["level"], offset
+
+
+def area_sound(snapshot: Snapshot, area_id: str) -> dict | None:
+    """The model's `sound` of an area: its level sensor, its offset while that has a number (the
+    unit is then dB SPL, else the board's dBFS), None without a board or with Media hidden by the
+    `views` setting (Sound is a Media subpage)."""
+    if "media" not in knob_area(snapshot, area_id)["views"]:
+        return None
+    found = sound_sensors(snapshot, area_id)
+    if found is None:
+        return None
+    level, offset = found
+    offset = offset if offset and _is_number(snapshot.states.get(offset)) else None
+    return {"entity": level, "offset": offset, "unit": "dB" if offset else "dBFS"}
+
+
 def comfort_room(snapshot: Snapshot, area_id: str) -> str:
     """The room id climate-air names the area's comfort helpers by: `outside` for an outside area,
     else the home inputs' room on the area, else the area id."""
@@ -400,6 +452,9 @@ def build_model(snapshot: Snapshot, settings: KnobSettings, lang: str, *, room: 
             sources = sources_of(snapshot.states[parts["player"]])
             model["media"] = {"entity": parts["player"],
                               "sources": cuts.items(f"sources of {parts['player']}", sources, MAX_SOURCES)}
+        sound = area_sound(snapshot, room)
+        if sound:
+            model["sound"] = sound
         if parts["light"]:
             lamp = parts["light"]
             scenes = [{"id": sid, "label": cuts.label(snapshot.states[sid].attributes.get("friendly_name") or sid)}
@@ -419,7 +474,7 @@ def build_model(snapshot: Snapshot, settings: KnobSettings, lang: str, *, room: 
                "home": True}
     model["apps"] = [app for app in APPS if present[app]]
     # The keys in the order the protocol lists them.
-    model = {k: model[k] for k in ("v", "lang", "strings", "room", "apps", "media", "light", "shortcuts", "home")
+    model = {k: model[k] for k in ("v", "lang", "strings", "room", "apps", "media", "sound", "light", "shortcuts", "home")
              if k in model}
     fit_model(model, cuts)
     cuts.log(logged_cuts)

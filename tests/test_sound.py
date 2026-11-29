@@ -19,13 +19,15 @@ LEVEL = "sensor.den_audio_sensor_den_sound_level"
 OFFSET = "sensor.den_spl_offset"
 
 
-def den(*, board=True, offset="94.0", offset_attrs=None, level="-32.04", views=None):
+def den(*, board=True, offset="94.0", offset_attrs=None, level="-32.04", views=None, calibrated=None):
     """A den with a speaker and, with `board`, an audio-sensor board and its offset sensor."""
     states = {"media_player.den_speaker": {"state": "idle", "attributes": {}}, LEVEL: {"state": level}}
     if offset is not None:
         states[OFFSET] = {"state": offset,
                           "attributes": offset_attrs if offset_attrs is not None
                           else {"component": "audio-sensor", "area": "Den"}}
+    if calibrated is not None:
+        states["input_boolean.den_spl_calibrated"] = {"state": calibrated}
     raw = {"areas": [{"id": "den", "name": "Den"}, {"id": "attic", "name": "Attic"}],
            "entities_by_area": {"den": ["media_player.den_speaker", LEVEL]},
            "states": states,
@@ -74,6 +76,19 @@ def test_sound_values_dbfs_without_offset():
     snap = den(offset="unknown")
     assert model_of(snap)["sound"]["unit"] == "dBFS"
     assert sound_values(snap)["unit"] == "dBFS"
+
+
+def test_sound_dbfs_when_not_calibrated():
+    """An offset that is only an estimate (the board's calibrated flag off) is not added."""
+    snap = den(calibrated="off")
+    assert model_of(snap)["sound"] == {"entity": LEVEL, "offset": None, "unit": "dBFS"}
+    assert sound_values(snap, samples=[-40.0]) == {
+        "now": -32.0, "min": -40.0, "avg": -40.0, "max": -40.0, "unit": "dBFS", "online": True}
+    snap = den(calibrated="on")
+    assert model_of(snap)["sound"]["unit"] == "dB"
+    assert sound_values(snap)["now"] == 62.0
+    # A flag without a state of its own (unavailable) is not on.
+    assert model_of(den(calibrated="unavailable"))["sound"]["unit"] == "dBFS"
 
 
 def test_sound_unavailable_offline():
@@ -189,3 +204,35 @@ async def test_no_sound_without_board(hass):
     await go_online(ctx)
     assert "sound" not in ctx.knob.last("set_model")
 
+
+
+async def test_sound_unit_follows_calibration_flag(hass):
+    """The board's calibrated flag switches model and values between dBFS and dB together."""
+    flag = "input_boolean.lounge_spl_calibrated"
+
+    def board_uncalibrated(hass_, entry, device):
+        add_board(hass_, entry, device)
+        hass_.states.async_set(flag, "off")
+
+    ctx = await make_setup(hass, before=board_uncalibrated)
+    await go_online(ctx)
+    assert ctx.knob.last("set_model")["sound"] == {"entity": BOARD_LEVEL, "offset": None, "unit": "dBFS"}
+    await focus(ctx, ctx.lounge.id, "sound")
+    sound = ctx.knob.last("set_values")["sound"]
+    assert (sound["now"], sound["unit"]) == (-40.0, "dBFS")
+    ctx.knob.clear()
+
+    hass.states.async_set(flag, "on")
+    await hass.async_block_till_done()
+    await later(hass, 1)
+    assert ctx.knob.kinds() == ["set_model", "set_values"]
+    assert ctx.knob.last("set_model")["sound"] == {"entity": BOARD_LEVEL, "offset": BOARD_OFFSET, "unit": "dB"}
+    sound = ctx.knob.last("set_values")["sound"]
+    assert (sound["now"], sound["unit"]) == (50.0, "dB")
+    ctx.knob.clear()
+
+    hass.states.async_set(flag, "off")
+    await hass.async_block_till_done()
+    await later(hass, 1)
+    assert ctx.knob.last("set_model")["sound"]["unit"] == "dBFS"
+    assert ctx.knob.last("set_values")["sound"]["unit"] == "dBFS"

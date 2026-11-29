@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Any
 
 from .const import AIR_FALLING, AIR_LIMIT, COMFORT_LIMIT, HOME_ID, LAUNCHER_VIEW, SOUND_VIEW
-from .model import GONE, EntityState, Snapshot, area_parts, climate_sensors, comfort_room
+from .model import GONE, EntityState, Snapshot, area_parts, climate_sensors, comfort_room, spl_offset
 
 
 def _percent(value: float) -> int:
@@ -218,10 +218,12 @@ def _overview(snapshot: Snapshot, model: dict) -> dict:
 def _sound(snapshot: Snapshot, entry: dict | None, samples: Sequence[float]) -> dict:
     """The sound view: the level now, min, avg (the mean of the samples) and max of `samples` (the
     level's readings of the last 15 minutes, in dBFS), in dB SPL while the offset has a number, else
-    in dBFS; each rounded to 0.1, null without a number. `online`: the level sensor has a state."""
+    in dBFS (the same rule as the model's unit: model.spl_offset); each rounded to 0.1, null without
+    a number. `online`: the level sensor has a state."""
     entry = entry or {}
     level = snapshot.states.get(entry.get("entity", ""))
-    offset = _number(snapshot.states.get(entry["offset"])) if entry.get("offset") else None
+    found = spl_offset(snapshot, entry.get("offset"))
+    offset = _number(snapshot.states.get(found)) if found else None
     shift = float(offset) if offset is not None else 0.0
     now = _number(level)
 

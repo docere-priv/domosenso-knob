@@ -44,7 +44,8 @@ from .const import (
 from .dispatch import event_to_calls
 from .model import (
     GONE, Area, EntityState, KnobSettings, QuickAction, Snapshot, area_name, area_parts, area_player, area_scenes,
-    build_model, chosen_light, climate_sensors, comfort_room, ordered_area_ids, sound_sensors)
+    build_model, chosen_light, climate_sensors, comfort_room, ordered_area_ids, sound_sensors,
+    calibration_flag)
 from .store import ACTION_DOMAINS, DEFAULTS, KnobStore, resolve, store_entities
 from .values import build_values
 
@@ -355,6 +356,7 @@ class KnobCoordinator:
         # The knob's room's sound level: its rolling window, and its own listener.
         self._sound = SoundWindow()
         self._unsub_sound: Callable[[], None] | None = None
+        self._sound_unit_entities: set[str] = set()  # the offset and its calibrated flag
         self._send_lock = asyncio.Lock()
         self._values_debouncer = Debouncer(hass, _LOGGER, cooldown=DEBOUNCE_S, immediate=False,
                                            function=self._async_push_values)
@@ -546,13 +548,16 @@ class KnobCoordinator:
         self._unsub_models = async_track_state_change_event(self.hass, sorted(wanted), self._on_model_state)
 
     def _sound_offset(self) -> set[str]:
-        """The offset sensor of the room's board even while it has no number (the model leaves it
-        out then): its first number rebuilds the model in dB SPL."""
+        """The offset sensor of the room's board and its calibrated flag, even while the model
+        leaves the offset out (no number, not calibrated): any change of either can switch the
+        unit between dBFS and dB SPL, so it rebuilds the model (_on_model_state)."""
         room = (self.model.get("room") or {}).get("id")
         if "sound" not in self.model or not room:
+            self._sound_unit_entities = set()
             return set()
         found = sound_sensors(self._snapshot(), room)
-        return {found[1]} if found and found[1] else set()
+        self._sound_unit_entities = {found[1], calibration_flag(found[1])} if found and found[1] else set()
+        return self._sound_unit_entities
 
     def _track_sound(self) -> None:
         """Follow the model's level sensor: a new one starts a new window with its current reading
@@ -677,7 +682,8 @@ class KnobCoordinator:
         if event.data.get("entity_id") == ROOMS_ENTITY:
             self._model_debouncer.async_schedule_call()
             return
-        if changes_model(event.data.get("old_state"), event.data.get("new_state")):
+        if (event.data.get("entity_id") in self._sound_unit_entities
+                or changes_model(event.data.get("old_state"), event.data.get("new_state"))):
             self._model_dirty = True
         self._values_debouncer.async_schedule_call()
 

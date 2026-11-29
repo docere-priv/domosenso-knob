@@ -274,6 +274,10 @@ def build_values(snapshot: Snapshot, model: dict, area: str, view: str, *,
         # The Media app's Sound subpage: the room's own board only.
         out["sound"] = _sound(snapshot, model.get("sound") if area == room else None,
                               sound_samples if area == room else ())
+        if area == room:
+            # As the media view sends it: a volume turn on the Sound page starts from the player's
+            # current volume.
+            out["media"] = _media(snapshot, model["media"]["entity"] if "media" in model else None)
     elif view == "climate":
         out["climate"] = _climate(snapshot, area)
     elif view == "carousel":

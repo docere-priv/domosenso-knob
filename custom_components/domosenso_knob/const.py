@@ -67,6 +67,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "state_off": "Off", "humidity": "humidity", "air": "Air", "outside": "outside",
         # The level word after "Air" ("Air fair"): the knob does not change the case of UTF-8 text.
         "level_good_lc": "good", "level_fair_lc": "fair", "level_poor_lc": "poor",
+        # The Sound page's min · avg · max of the last 15 minutes.
+        "sound_min": "min", "sound_avg": "avg", "sound_max": "max",
     },
     "de": {
         "apartment": "Wohnung", "media": "Medien", "light": "Licht", "scenes": "Szenen",
@@ -79,6 +81,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "level_poor": "Schlecht", "state_playing": "Wiedergabe", "state_paused": "Pausiert", "state_idle": "Bereit",
         "state_off": "Aus", "humidity": "Luftfeuchte", "air": "Luft", "outside": "draußen",
         "level_good_lc": "gut", "level_fair_lc": "mäßig", "level_poor_lc": "schlecht",
+        "sound_min": "min", "sound_avg": "Ø", "sound_max": "max",
     },
     "pl": {
         "apartment": "Mieszkanie", "media": "Multimedia", "light": "Światło", "scenes": "Sceny",
@@ -92,6 +95,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "state_paused": "Wstrzymano", "state_idle": "Gotowy", "state_off": "Wył.",
         "humidity": "wilgotność", "air": "Powietrze", "outside": "na zewnątrz",
         "level_good_lc": "dobre", "level_fair_lc": "średnie", "level_poor_lc": "złe",
+        "sound_min": "min", "sound_avg": "śr.", "sound_max": "maks.",
     },
 }
 

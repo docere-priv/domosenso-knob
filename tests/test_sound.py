@@ -303,3 +303,22 @@ def test_manifest_after_recorder():
     from pathlib import Path
     manifest = json.loads((Path(coordinator_module.__file__).parent / "manifest.json").read_text())
     assert "recorder" in manifest.get("after_dependencies", [])
+
+
+def test_sound_values_include_media():
+    """A volume turn on the Sound page starts from the player's current volume."""
+    snap = den()
+    model = model_of(snap)
+    sound = build_values(snap, model, "den", "sound", sound_samples=[])
+    assert sound["media"] == build_values(snap, model, "den", "media")["media"] == {"state": "idle"}
+    snap = den(board=False)
+    assert "media" not in build_values(snap, model_of(snap), "attic", "sound")  # not the room: no player
+
+
+def test_sound_strings():
+    from custom_components.domosenso_knob.const import STRINGS
+    expected = {"en": ("min", "avg", "max"), "de": ("min", "Ø", "max"), "pl": ("min", "śr.", "maks.")}
+    for lang, words in expected.items():
+        strings = build_model(den(), KnobSettings(), lang, room="den")["strings"]
+        assert (strings["sound_min"], strings["sound_avg"], strings["sound_max"]) == words
+        assert set(STRINGS[lang]) == set(STRINGS["en"])

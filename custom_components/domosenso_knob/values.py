@@ -224,13 +224,14 @@ def build_values(snapshot: Snapshot, model: dict, area: str, view: str) -> dict:
             out["media"] = _media(snapshot, model["media"]["entity"])
         if "light" in model:
             out["light"] = _light(snapshot, model["light"])
-    elif view == "media":
+    elif view in ("media", "now_playing"):
+        # now_playing (the focus view of the Media app's first subpage) shows what media shows.
         # Media follows the room's own player only.
         out["media"] = _media(snapshot, model["media"]["entity"] if area == room and "media" in model else None)
     elif view == "climate":
         out["climate"] = _climate(snapshot, area)
     elif view == "carousel":
         out["summary"] = _summary(snapshot, model, area)
-    elif view == "light":
+    elif view in ("light", "scenes"):  # scenes: the Light app's second subpage, same values
         out["light"] = _light(snapshot, model.get("light") if area == room else None)
     return out

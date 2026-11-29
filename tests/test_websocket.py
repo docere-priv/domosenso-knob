@@ -195,3 +195,18 @@ async def test_ws_settings_no_area(hass, hass_ws_client):
     msg = await ws(client, type="domosenso_knob/settings", entry_id=setup.entry.entry_id)
     assert msg["success"], msg
     assert msg["result"]["knob_area"] is None
+
+
+async def test_icons_loaded_without_blocking(hass, hass_ws_client):
+    # The icon list is read once in an executor job during setup, never at import and never on the
+    # event loop (Home Assistant logs a blocking call otherwise).
+    from custom_components.domosenso_knob import websocket
+
+    assert not hasattr(websocket, "ICONS")
+    hass.data.pop(DOMAIN, None)
+    setup = await make_setup(hass)
+    loaded = hass.data[DOMAIN]["icons"]
+    assert loaded[0] == "mdi:gesture-tap" and "mdi:lightbulb" in loaded
+    client = await hass_ws_client(hass)
+    msg = await ws(client, type="domosenso_knob/settings", entry_id=setup.entry.entry_id)
+    assert msg["result"]["icons"] == loaded

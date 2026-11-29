@@ -3,7 +3,7 @@
 - `domosenso_knob/settings` {entry_id} -> {settings, knob_area, areas, players, scenes,
   actions_available, radar_candidates, icons}: the stored settings and what the card can offer;
   `knob_area` is the knob's room ({id, name}, None when its device has no area), `icons` the MDI
-  names the firmware draws (knob_icons.json, a copy of the catalog's components/knob/icons.yaml;
+  names the firmware draws (knob_icons.json, read once in an executor job at setup, see load_icons; a copy of the catalog's components/knob/icons.yaml;
   any other icon draws as the generic mdi:gesture-tap);
 - `domosenso_knob/settings/update` {entry_id, patch} -> {settings}: a deep merge into the store
   (store.merge); the knob gets the new model and settings at once, or on its next connect.
@@ -20,10 +20,6 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 
 from .const import DOMAIN
-
-# Read once at import (Home Assistant imports the integration in an executor): the names, in the
-# catalog's order.
-ICONS: list[str] = list(json.loads((Path(__file__).parent / "knob_icons.json").read_text(encoding="utf-8"))["icons"])
 
 
 @callback
@@ -47,7 +43,7 @@ def ws_settings(hass: HomeAssistant, connection: websocket_api.ActiveConnection,
     coordinator = _coordinator(hass, connection, msg)
     if coordinator is not None:
         connection.send_result(msg["id"], {"settings": coordinator.store_data, **coordinator.settings_choices(),
-                                              "icons": ICONS})
+                                              "icons": hass.data[DOMAIN]["icons"]})
 
 
 @websocket_api.require_admin
@@ -64,3 +60,10 @@ async def ws_update(hass: HomeAssistant, connection: websocket_api.ActiveConnect
         connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, str(err))
         return
     connection.send_result(msg["id"], {"settings": settings})
+
+
+def load_icons() -> list[str]:
+    """The MDI names the firmware draws, in the catalog's order. Blocking file read: call it in an
+    executor job (hass.async_add_executor_job), never on the event loop."""
+    path = Path(__file__).parent / "knob_icons.json"
+    return list(json.loads(path.read_text(encoding="utf-8"))["icons"])

@@ -6,7 +6,7 @@ The event data is `{knob, area, view, kind, target, value}`; `area` is the knob'
 call (protocol v2: media, light and shortcuts are the room's own), so an event of another area,
 `_home` or v1's `_media` calls nothing.
 - `turn`: `value` is the absolute 0-100 after the knob's local step (views media and light);
-- `tap`: `target` is play | next | prev | enter;
+- `tap`: `target` is play | next | prev | enter (media) or toggle (view light: light.toggle);
 - `hold`, `swipe`: local navigation, no call;
 - `focus`: the new area and view, no call (the coordinator pushes values for it);
 - `action`: `target` is a shortcut's entity id, a scene id or "source:<name>".
@@ -80,11 +80,20 @@ def _media(event: Mapping[str, Any], model: Mapping[str, Any], states) -> list[C
 
 def _light(event: Mapping[str, Any], model: Mapping[str, Any], states) -> list[Call]:
     entry = model.get("light")
-    if not entry or event.get("kind") != "turn":
+    kind = event.get("kind")
+    if not entry or kind not in ("turn", "tap"):
         return []
     lamp = entry["entity"]
-    if _state(states, lamp) in GONE:
+    state = _state(states, lamp)
+    if state in GONE:
         return []
+    if kind == "tap":
+        if event.get("target") != "toggle":
+            return []
+        # Turned on without a brightness, so the light's last brightness returns.
+        if state == "off":
+            return [("light", "turn_on", {"entity_id": lamp})]
+        return [("light", "turn_off", {"entity_id": lamp})]
     level = _percent(event.get("value"))
     if level is None:
         return []
@@ -170,6 +179,6 @@ def event_to_calls(event: Mapping[str, Any], model: Mapping[str, Any], settings:
         return _action(event, model, states)
     if kind in ("turn", "tap") and view == "media":
         return _media(event, model, states)
-    if kind == "turn" and view == "light":
+    if kind in ("turn", "tap") and view == "light":
         return _light(event, model, states)
     return []

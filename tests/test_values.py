@@ -118,3 +118,19 @@ def test_values_overview_names_home_rooms_player(home):
     # The knob in the office (no player): the overview still names the living room's.
     o = values(home, "_home", "overview", room="office")["overview"]
     assert (o["player"], o["player_state"]) == ("Living room", "playing")
+
+
+def test_values_now_playing_equals_media(home):
+    media = values(home, "living_room", "media")
+    now = values(home, "living_room", "now_playing")
+    assert now["view"] == "now_playing"
+    assert now["media"] == media["media"] and now["area"] == media["area"]
+
+
+def test_values_scenes_equals_light(home):
+    light = values(home, "living_room", "light")
+    scenes = values(home, "living_room", "scenes")
+    assert scenes["view"] == "scenes"
+    assert scenes["light"] == light["light"]
+    # Another area has no scenes view of its own either.
+    assert values(home, "office", "scenes")["light"] == {"on": False, "brightness": 0, "scene": None}

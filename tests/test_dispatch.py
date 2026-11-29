@@ -191,3 +191,28 @@ def test_turn_single_light_unchanged():
     states = {"light.living_room": EntityState("on", {"brightness": pct(20)})}
     assert event_to_calls(event("turn", view="light", value=50), MODEL, SETTINGS, states=states) == [
         ("light", "turn_on", {"entity_id": "light.living_room", "brightness_pct": 50})]
+
+
+def _toggle(states=None, view="light"):
+    return event_to_calls(event("tap", view=view, target="toggle"), MODEL, SETTINGS, states=states)
+
+
+def test_light_tap_toggle_on_turns_off():
+    states = {"light.living_room": EntityState("on", {"brightness": 128})}
+    assert _toggle(states) == [("light", "turn_off", {"entity_id": "light.living_room"})]
+
+
+def test_light_tap_toggle_off_turns_on_without_brightness():
+    states = {"light.living_room": EntityState("off", {})}
+    assert _toggle(states) == [("light", "turn_on", {"entity_id": "light.living_room"})]
+
+
+@pytest.mark.parametrize("state", ["unavailable", "unknown"])
+def test_light_toggle_unavailable_no_call(state):
+    assert _toggle({"light.living_room": EntityState(state, {})}) == []
+    assert _toggle({}) == []  # the light is not in the states at all
+
+
+def test_light_toggle_only_on_the_light_view():
+    states = {"light.living_room": EntityState("on", {})}
+    assert _toggle(states, view="scenes") == []

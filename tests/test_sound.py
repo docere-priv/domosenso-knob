@@ -201,6 +201,50 @@ async def test_sound_pushes_go_on_after_a_volume_turn(hass):
     assert ctx.knob.last("set_values")["sound"]["now"] == 65.0
 
 
+def screen(ctx, target):
+    ctx.hass.bus.async_fire(EVENT_INPUT, {"device_id": ctx.device.id, "knob": "knob-one", "area": "",
+                                          "view": "", "kind": "screen", "target": target, "value": "0"})
+
+
+async def test_sound_pushes_wait_while_the_screen_is_off(hass):
+    """Nobody sees the level on an off screen: no pushes; back on, the current level at once."""
+    ctx = await make_setup(hass, before=add_board)
+    await go_online(ctx)
+    await focus(ctx, ctx.lounge.id, "sound")
+    screen(ctx, "off")
+    await hass.async_block_till_done()
+    await later(hass, 1)
+    ctx.knob.clear()
+    for level in ("-30.0", "-25.0"):
+        hass.states.async_set(BOARD_LEVEL, level)
+        await hass.async_block_till_done()
+        await later(hass, 1)
+    assert "set_values" not in ctx.knob.kinds()
+    screen(ctx, "on")
+    await hass.async_block_till_done()
+    assert ctx.knob.last("set_values")["sound"]["now"] == 65.0
+    ctx.knob.clear()
+    hass.states.async_set(BOARD_LEVEL, "-30.0")
+    await hass.async_block_till_done()
+    await later(hass, 1)
+    assert ctx.knob.last("set_values")["view"] == "sound"
+
+
+async def test_a_hello_takes_the_screen_as_on(hass):
+    """A reconnect starts lit: the knob reports an off screen again after its hello."""
+    ctx = await make_setup(hass, before=add_board)
+    await go_online(ctx)
+    await focus(ctx, ctx.lounge.id, "sound")
+    screen(ctx, "off")
+    await hass.async_block_till_done()
+    assert ctx.entry.runtime_data._screen_off
+    await later(hass, 3)
+    hass.bus.async_fire(EVENT_INPUT, {"device_id": ctx.device.id, "knob": "knob-one", "area": "",
+                                      "view": "", "kind": "hello", "target": "2", "value": "0"})
+    await hass.async_block_till_done()
+    assert not ctx.entry.runtime_data._screen_off
+
+
 async def test_sound_window_seeded_from_recorder(hass):
     """The window starts from the recorder's last 15 minutes, read in an executor job."""
     now = datetime.now(UTC)

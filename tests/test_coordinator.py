@@ -592,10 +592,10 @@ async def test_off_after_change_resends_settings_and_persists(setup):
 async def test_wifi_off_after_default_change_and_reload(setup):
     hass = setup.hass
     state = hass.states.get("number.knob_one_wi_fi_off_after")
-    assert state.state == "60" and state.attributes["unit_of_measurement"] == "min"
+    assert state.state == "15" and state.attributes["unit_of_measurement"] == "min"
     assert (state.attributes["min"], state.attributes["max"], state.attributes["step"]) == (0, 1440, 5)
     await go_online(setup)
-    assert setup.knob.last("set_settings")["wifi_off_after_min"] == 60
+    assert setup.knob.last("set_settings")["wifi_off_after_min"] == 15
     setup.knob.clear()
     await hass.services.async_call("number", "set_value", {"entity_id": "number.knob_one_wi_fi_off_after",
                                                            "value": 0}, blocking=True)  # 0: never

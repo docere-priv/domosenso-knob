@@ -63,7 +63,7 @@ after the device, so a knob in an area may get the area's name in front):
 |---|---|---|---|
 | `number.<knob>_dim_after` | seconds without a touch or turn before the screen dims | 5-600 s | 20 |
 | `number.<knob>_off_after` | seconds without a touch or turn before the screen goes off, to save the battery; `0` never; at or below dim after the knob goes straight to off | 0-3600 s, step 5 | 60 |
-| `number.<knob>_wi_fi_off_after` (translation key `wifi_off_after`) | minutes without a touch or turn before the knob switches its Wi-Fi off, to save the battery; `0` never | 0-1440 min, step 5 | 60 |
+| `number.<knob>_wi_fi_off_after` (translation key `wifi_off_after`) | minutes without a touch or turn before the knob switches its Wi-Fi off, to save the battery; `0` never | 0-1440 min, step 5 | 15 |
 | `number.<knob>_dim_level` | backlight level when dimmed, mapped onto the visible range | 1-50 % | 10 |
 | `number.<knob>_active_brightness` | backlight level when in use (translation key `active_level`) | 10-100 % | 40 |
 | `number.<knob>_volume_step` | volume change per detent | 1-20 % | 1 |
@@ -115,9 +115,11 @@ per Home Assistant area plus the apartment's quick actions and the radar link:
   `automation.trigger` and keeps its conditions. Up to 12 per list reach the knob. The knob draws
   the icon when it is in its MDI subset (`knob_icons.json`, a copy of the catalog's
   `components/knob/icons.yaml`); any other icon draws as the generic `mdi:gesture-tap`.
-- The radar link switches the knob's screen on when a presence sensor turns on and off when it
-  turns off; an unavailable or unknown sensor never switches it off. Without it the screen only
-  dims.
+- The radar link switches the knob's screen on when someone comes back (a presence sensor turns
+  on after it was off for 5 minutes or more, or after no reading), and off once the sensor has
+  stayed off for 5 minutes (`RADAR_AWAY_S`). A short off between two ons, as a sensor flaps while
+  someone sits still, does nothing: each such wake cost battery. An unavailable or unknown sensor
+  never switches it off. Without it the screen only dims.
 
 The prototype's `text.<knob>_quick_actions` entity is moved into the store on the first start and
 removed.
@@ -192,6 +194,7 @@ without helpers they are null and the knob shows no colours.
 | runs a quick action | `action` `<entity id>` | `automation.trigger`, `script.turn_on`, `scene.turn_on`, `button.press`, `input_button.press` |
 | moves to a room or a view | `focus` | none; the integration pushes that view's values |
 | (the knob connects to Home Assistant) | `hello`, `target` its protocol version (`"2"`), `area` and `view` empty | none; the integration sends model, settings and values again |
+| the screen goes off, or comes back from off (also after a `hello` while off) | `screen`, `target` `off` or `on`, `area` and `view` empty | none; while off, Sound's once-a-second level pushes wait, and `on` sends the current values at once |
 
 Every call is the knob's room's: Media is the room's own player (the area's `media_player`
 setting, else its default), even while another room plays; an event for another area calls

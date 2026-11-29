@@ -34,7 +34,7 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.debounce import Debouncer
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -43,7 +43,7 @@ from .const import (
     KIND_HELLO, SOUND_PUSH_S,
     SOUND_VIEW, SOUND_WINDOW_S, AIR_LIMIT, COMFORT_LIMIT, DEBOUNCE_S, DOMAIN, EVENT_INPUT, HOME_ID, HOME_VIEW, LAUNCHER_VIEW, OPT_ACTIVE_LEVEL,
     OPT_BRIGHTNESS_STEP, OPT_DIM_AFTER, OPT_DIM_LEVEL, OPT_OFF_AFTER, OPT_START_VIEW, OPT_VOLUME_STEP,
-    OPT_WIFI_OFF_AFTER, POCKET_STORE_KEY, PROTOCOL_VERSION, ROOMS_ATTRIBUTE, ROOMS_ENTITY, START_LAST,
+    KIND_SCREEN, OPT_WIFI_OFF_AFTER, POCKET_STORE_KEY, RADAR_AWAY_S, PROTOCOL_VERSION, ROOMS_ATTRIBUTE, ROOMS_ENTITY, START_LAST,
     START_LAUNCHER, START_VIEWS)
 from .dispatch import event_to_calls
 from .model import (
@@ -373,6 +373,9 @@ class KnobCoordinator:
         self._unsub_own: Callable[[], None] | None = None
         self._unsub_radar: Callable[[], None] | None = None
         self._watched_radar: str | None = None
+        self._radar_off_timer: Callable[[], None] | None = None  # the delayed screen off
+        self._radar_off_since: datetime | None = None  # the last real on -> off, while it lasts
+        self._screen_off = False  # the knob's screen is off (its `screen` event): no Sound pushes
         self._watched_model: set[str] = set()
         self._watched_own: set[str] = set()
         # The knob's room's sound level: its rolling window, and its own listener.
@@ -448,6 +451,7 @@ class KnobCoordinator:
             if unsub:
                 unsub()
         self._unsub_models = self._unsub_own = self._unsub_radar = self._unsub_sound = None
+        self._cancel_radar_off()
         self._values_debouncer.async_shutdown()
         self._model_debouncer.async_shutdown()
         self._sound_debouncer.async_shutdown()
@@ -638,7 +642,8 @@ class KnobCoordinator:
         new = event.data.get("new_state")
         if (value := _reading(new)) is not None:
             self._sound.add(new.last_updated, value)
-        if self._current_focus() == ((self.model.get("room") or {}).get("id"), SOUND_VIEW):
+        if (not self._screen_off
+                and self._current_focus() == ((self.model.get("room") or {}).get("id"), SOUND_VIEW)):
             self._sound_debouncer.async_schedule_call()
 
     def _home_entities(self) -> set[str]:
@@ -752,6 +757,16 @@ class KnobCoordinator:
         if kind == KIND_HELLO:
             self._on_hello(data.get("target"))
             return
+        if kind == KIND_SCREEN:
+            # Off: nobody sees Sound's level, so its once-a-second pushes wait (each one wakes the
+            # knob's radio). Back on: the current values at once.
+            off = data.get("target") == "off"
+            if off != self._screen_off:
+                self._screen_off = off
+                if not off:
+                    self._last_values = None
+                    self._task(self._async_push_values(), "push values")
+            return
         if kind == "focus":
             # Only a focus moves the focus: a turn or tap names the view its action belongs to
             # (Sound's volume turn says media, Now playing's tap says media), not the screen shown.
@@ -781,6 +796,7 @@ class KnobCoordinator:
             _LOGGER.debug("Knob %s: hello again within %s s, ignored", self.node, HELLO_DEBOUNCE_S)
             return
         self._last_hello = now
+        self._screen_off = False  # a knob says so after its hello when its screen is off
         _LOGGER.debug("Knob %s: hello (protocol v%s), sending everything", self.node, version)
         self.connected = True
         self._push_failure_logged = False
@@ -997,22 +1013,50 @@ class KnobCoordinator:
             return
         if self._unsub_radar:
             self._unsub_radar()
+        self._cancel_radar_off()
+        self._radar_off_since = None
         self._watched_radar = wanted
         self._unsub_radar = async_track_state_change_event(self.hass, [wanted], self._on_radar) if wanted else None
 
     @callback
     def _on_radar(self, event: Event) -> None:
-        """Presence on: the screen on. A real on -> off: the screen off. An unavailable or unknown
-        sensor says nothing, and neither does one that comes back from there as off, so the screen
-        is never switched off for want of a reading."""
+        """Presence after an absence (a real off for RADAR_AWAY_S or more, or none seen): the
+        screen on. A real on -> off: the screen off once the sensor has stayed off RADAR_AWAY_S.
+        A short off between two ons (a sensor that flaps while someone sits still) says nothing.
+        An unavailable or unknown sensor says nothing, and neither does one that comes back from
+        there as off, so the screen is never switched off for want of a reading."""
         new, old = event.data.get("new_state"), event.data.get("old_state")
         was = old.state if old is not None else None
         if new is None or new.state == was:
             return  # gone, or an attribute change
-        if not (new.state == STATE_ON or (new.state == STATE_OFF and was == STATE_ON)):
-            return
+        if new.state == STATE_ON:
+            self._cancel_radar_off()
+            since, self._radar_off_since = self._radar_off_since, None
+            if since is None or (new.last_changed - since).total_seconds() >= RADAR_AWAY_S:
+                self._send_radar_screen(STATE_ON)
+        elif new.state == STATE_OFF and was == STATE_ON:
+            self._cancel_radar_off()
+            self._radar_off_since = new.last_changed
+
+            @callback
+            def _off(_now: datetime) -> None:
+                self._radar_off_timer = None
+                self._send_radar_screen(STATE_OFF)
+
+            self._radar_off_timer = async_call_later(self.hass, RADAR_AWAY_S, _off)
+        elif new.state != STATE_OFF:
+            # Unavailable or unknown: no off for want of a reading, and the absence is unknown.
+            self._cancel_radar_off()
+            self._radar_off_since = None
+
+    def _send_radar_screen(self, mode: str) -> None:
         if self.connected and not self._waiting_for_actions:
-            self._task(self._async_send(ACTION_SET_SCREEN, "mode", new.state), "set screen")
+            self._task(self._async_send(ACTION_SET_SCREEN, "mode", mode), "set screen")
+
+    def _cancel_radar_off(self) -> None:
+        if self._radar_off_timer is not None:
+            self._radar_off_timer()
+            self._radar_off_timer = None
 
 
 # The device classes of a presence sensor the radar link can follow.

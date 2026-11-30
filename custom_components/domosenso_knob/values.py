@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from .const import AIR_FALLING, AIR_LIMIT, COMFORT_LIMIT, HOME_ID, LAUNCHER_VIEW, SOUND_VIEW
@@ -44,6 +44,30 @@ def _media(snapshot: Snapshot, entity: str | None) -> dict:
     if isinstance(level, (int, float)):
         out["volume"] = _percent(level * 100)
     return out
+
+
+def _progress(snapshot: Snapshot, entity: str | None, now: datetime) -> dict:
+    """The track's `position` and `duration` (whole seconds) for Now playing's bar, when the player
+    reports both: the position as of `now` (Home Assistant's `media_position` is the one at
+    `media_position_updated_at`; a playing track has moved on since). Nothing for a live stream, a
+    player without them, or a stopped one."""
+    state = snapshot.states.get(entity) if entity else None
+    if state is None or state.state not in ("playing", "paused"):
+        return {}
+    attrs = state.attributes
+    duration, position = attrs.get("media_duration"), attrs.get("media_position")
+    if not all(isinstance(x, (int, float)) and math.isfinite(x) for x in (duration, position)) or duration <= 0:
+        return {}
+    if state.state == "playing":
+        since = attrs.get("media_position_updated_at")
+        if isinstance(since, str):
+            try:
+                since = datetime.fromisoformat(since)
+            except ValueError:
+                since = None
+        if isinstance(since, datetime) and since.tzinfo is not None:
+            position += max(0.0, (now - since).total_seconds())
+    return {"position": round(max(0, min(duration, position))), "duration": round(duration)}
 
 
 def _latest_scene(snapshot: Snapshot, scenes: list[dict]) -> str | None:
@@ -254,10 +278,11 @@ def _sound(snapshot: Snapshot, entry: dict | None, samples: Sequence[float]) -> 
 
 
 def build_values(snapshot: Snapshot, model: dict, area: str, view: str, *,
-                 sound_samples: Sequence[float] = ()) -> dict:
+                 sound_samples: Sequence[float] = (), now: datetime | None = None) -> dict:
     """The values of one view: only the keys it needs, plus `overview` for the home entry.
 
     `sound_samples`: the room's level readings of the last 15 minutes (dBFS), for the sound view.
+    `now`: the moment a playing track's position is given for (default: the clock).
 
     The room's `launcher` bundles its summary (the launcher's centre) with its player's and its
     light's values (the ring's live states), the parts it has. `media` and `light` are the room's
@@ -277,7 +302,10 @@ def build_values(snapshot: Snapshot, model: dict, area: str, view: str, *,
         # now_playing (the focus view of the Media app's Now playing subpage, after Controls) shows
         # what media shows.
         # Media follows the room's own player only.
-        out["media"] = _media(snapshot, model["media"]["entity"] if area == room and "media" in model else None)
+        player = model["media"]["entity"] if area == room and "media" in model else None
+        out["media"] = _media(snapshot, player)
+        if view == "now_playing":  # its progress bar; the knob moves it on between pushes
+            out["media"].update(_progress(snapshot, player, now or datetime.now(UTC)))
     elif view == SOUND_VIEW:
         # The Media app's Sound subpage: the room's own board only.
         out["sound"] = _sound(snapshot, model.get("sound") if area == room else None,

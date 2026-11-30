@@ -36,7 +36,14 @@ ACTION_SET_SCREEN = "knob_set_screen"    # variable: mode ("on" | "dim" | "off")
 # not show a reboot or a wake. Hellos this close together are one (the firmware's retries are 30 s
 # apart).
 KIND_HELLO = "hello"
+# The knob's screen went off (target "off") or came back from off ("on"); also "off" right after a
+# hello while it is off. Dimmed is not off.
+KIND_SCREEN = "screen"
 HELLO_DEBOUNCE_S = 2.0
+# The radar link: a presence sensor flaps while someone sits still (one room's sensor changed 55
+# times in 3 hours). Away means off this long: only an on after it wakes the screen, and the
+# screen is switched off only once the sensor has stayed off this long.
+RADAR_AWAY_S = 300
 
 # Home's entry that shows the whole apartment.
 HOME_ID = "_home"

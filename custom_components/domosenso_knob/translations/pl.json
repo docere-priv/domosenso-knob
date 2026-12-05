@@ -46,6 +46,13 @@
           "last": "Ostatnio używany",
           "launcher": "Menu startowe"
         }
+      },
+      "screen": {
+        "name": "Ekran",
+        "state": {
+          "auto": "Automatycznie: pokój tego pokrętła, inaczej pierwszy",
+          "none": "Brak"
+        }
       }
     }
   }

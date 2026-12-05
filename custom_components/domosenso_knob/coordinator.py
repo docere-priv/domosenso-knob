@@ -43,13 +43,13 @@ from .const import (
     KIND_HELLO, SOUND_PUSH_S,
     SOUND_VIEW, SOUND_WINDOW_S, AIR_LIMIT, COMFORT_LIMIT, DEBOUNCE_S, DOMAIN, EVENT_INPUT, HOME_ID, HOME_VIEW, LAUNCHER_VIEW, OPT_ACTIVE_LEVEL,
     OPT_BRIGHTNESS_STEP, OPT_DIM_AFTER, OPT_DIM_LEVEL, OPT_OFF_AFTER, OPT_START_VIEW, OPT_VOLUME_STEP,
-    KIND_SCREEN, OPT_WIFI_OFF_AFTER, POCKET_STORE_KEY, RADAR_AWAY_S, PROTOCOL_VERSION, ROOMS_ATTRIBUTE, ROOMS_ENTITY, START_LAST,
-    START_LAUNCHER, START_VIEWS)
+    KIND_SCREEN, OPT_SCREEN, OPT_WIFI_OFF_AFTER, POCKET_STORE_KEY, RADAR_AWAY_S, PROTOCOL_VERSION, ROOMS_ATTRIBUTE,
+    ROOMS_ENTITY, SCREEN_AUTO, SCREEN_NONE, SCREEN_VIEW, START_LAST, START_LAUNCHER, START_VIEWS)
 from .dispatch import event_to_calls
 from .model import (
     GONE, Area, EntityState, KnobSettings, QuickAction, Snapshot, area_name, area_parts, area_player, area_scenes,
-    build_model, chosen_light, climate_sensors, comfort_room, group_scenes, ordered_area_ids, smart_scene,
-    sound_sensors, target_scenes)
+    build_model, chosen_light, climate_sensors, comfort_room, group_scenes, ordered_area_ids, screens,
+    smart_scene, sound_sensors, target_scenes)
 from .store import ACTION_DOMAINS, DEFAULTS, KnobStore, resolve, store_entities
 from .values import build_values
 
@@ -87,7 +87,17 @@ def settings_from_options(options: Mapping[str, Any], store: Mapping[str, Any] |
         start_view=read_start_view(options.get(OPT_START_VIEW, defaults.start_view)),
         volume_step=int(options.get(OPT_VOLUME_STEP, defaults.volume_step)),
         brightness_step=int(options.get(OPT_BRIGHTNESS_STEP, defaults.brightness_step)),
-        actions=actions)
+        actions=actions,
+        screen=read_screen(options.get(OPT_SCREEN, defaults.screen)))
+
+
+def read_screen(value: Any) -> str:
+    """The stored `screen` option: auto, none or a sensor's entity id; anything else reads as auto."""
+    if value in (SCREEN_AUTO, SCREEN_NONE):
+        return value
+    if isinstance(value, str) and value.startswith("sensor.") and len(value) > len("sensor."):
+        return value
+    return SCREEN_AUTO
 
 
 def settings_payload(settings: KnobSettings) -> dict:
@@ -271,6 +281,8 @@ def model_entities(model: Mapping[str, Any]) -> set[str]:
         if target.get("on_scene"):
             out.add(target["on_scene"])
     out.update(a["id"] for a in model.get("shortcuts", ()))
+    if model.get("screen"):
+        out.add(model["screen"]["entity"])
     return out
 
 
@@ -297,10 +309,11 @@ def room_sensors(rooms: tuple[Mapping[str, Any], ...]) -> set[str]:
     return out
 
 
-# The attributes the model reads (sources, scene and area labels, light groups); a change of any
+# The attributes the model reads (sources, scene and area labels, light groups, a screen's contract,
+# label and area); a change of any
 # other attribute changes only the values.
 MODEL_ATTRIBUTES = ("source_list", "supported_features", "friendly_name", "entity_id", "is_hue_group",
-                    "hue_type", "group_name", "group_type")
+                    "hue_type", "group_name", "group_type", "screen_contract", "label", "area")
 
 
 def changes_model(old: Any, new: Any) -> bool:
@@ -315,12 +328,15 @@ def changes_model(old: Any, new: Any) -> bool:
 
 
 def start_view_options(model: Mapping[str, Any]) -> list[str]:
-    """Last used, the launcher, then the apps the model has, and the Room app (a ring entry) when
-    the room has Climate & air readings."""
-    options = [START_LAST, START_LAUNCHER, *(f"app:{app}" for app in model.get("apps", ()) if app != "home")]
+    """Last used, the launcher, then the apps the model has in the ring's order, the Room app (a ring
+    entry) when the room has Climate & air readings, after Light."""
+    apps = model.get("apps", ())
+    options = [START_LAST, START_LAUNCHER, *(f"app:{app}" for app in apps if app not in ("screen", "home"))]
     if (model.get("room") or {}).get("climate"):
         options.append("app:room")
-    if "home" in model.get("apps", ()):
+    if "screen" in apps:
+        options.append("app:screen")
+    if "home" in apps:
         options.append("app:home")
     return options
 
@@ -548,6 +564,23 @@ class KnobCoordinator:
     def start_view_options(self) -> list[str]:
         return start_view_options(self.model)
 
+    def screen_options(self) -> list[str]:
+        """The `screen` select's options: auto, none, then each screen Home Assistant has."""
+        return [SCREEN_AUTO, SCREEN_NONE, *(s["entity"] for s in screens(self._snapshot()))]
+
+    def _screen_entities(self) -> set[str]:
+        """The sensors that can be the knob's screen: the chosen one (also while it is unavailable or
+        not there yet) and, for auto, every `sensor.*_screen` Home Assistant has a state or a
+        registry entry for, so a screen that appears (a Home Assistant start: registered first, its
+        state later) or goes is noticed (_on_model_state)."""
+        out: set[str] = set()
+        if self.settings.screen == SCREEN_NONE:
+            return out
+        if self.settings.screen != SCREEN_AUTO:
+            return {self.settings.screen}
+        ids = set(self.hass.states.async_entity_ids("sensor")) | set(er.async_get(self.hass).entities)
+        return {e for e in ids if e.startswith("sensor.") and e.endswith("_screen")}
+
     def _set_model(self, model: dict) -> bool:
         """Keep a new model; True when it differs from the one the knob has."""
         if model == self.model:
@@ -566,7 +599,7 @@ class KnobCoordinator:
         radar = self.store_data["radar"]["entity_id"]
         wanted = (model_entities(self.model) | {ROOMS_ENTITY} | room_sensors(self._rooms())
                   | (store_entities(self.store_data) - {radar}) | self._home_entities()
-                  | self._sound_offset() | self._target_device_scenes())
+                  | self._sound_offset() | self._target_device_scenes() | self._screen_entities())
         if wanted == self._watched_model:
             return
         if self._unsub_models:
@@ -847,6 +880,8 @@ class KnobCoordinator:
             return (room, app)
         if app == "shortcuts" and "shortcuts" in self.model:
             return (room, "shortcuts")
+        if app == "screen" and "screen" in self.model:
+            return (room, SCREEN_VIEW)
         return (room, LAUNCHER_VIEW)
 
     def _current_focus(self) -> tuple[str, str]:
@@ -860,7 +895,7 @@ class KnobCoordinator:
         if area == room:
             needs = {"media": "media" in model, "light": "light" in model, "climate": model["room"]["climate"],
                      "air": model["room"]["climate"],
-                     SOUND_VIEW: "sound" in model}
+                     SOUND_VIEW: "sound" in model, SCREEN_VIEW: "screen" in model}
             if needs.get(view, True):
                 return (area, view)
             return (room, LAUNCHER_VIEW)
@@ -932,6 +967,10 @@ class KnobCoordinator:
         self.hass.config_entries.async_update_entry(self.entry, options=options)
         self.settings = settings_from_options(options, self.store_data)
         self._notify()
+        if OPT_SCREEN in changes:
+            # Another screen (or none) changes the model, not the knob's settings.
+            await self._async_refresh_model()
+            return
         if not self.connected or self._waiting_for_actions:
             return
         async with self._send_lock:

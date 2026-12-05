@@ -46,6 +46,13 @@
           "last": "Last used",
           "launcher": "Launcher"
         }
+      },
+      "screen": {
+        "name": "Screen",
+        "state": {
+          "auto": "Automatic: this knob's room, else the first",
+          "none": "None"
+        }
       }
     }
   }

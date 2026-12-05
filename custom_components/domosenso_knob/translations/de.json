@@ -46,6 +46,13 @@
           "last": "Zuletzt verwendet",
           "launcher": "Startmenü"
         }
+      },
+      "screen": {
+        "name": "Bildschirm",
+        "state": {
+          "auto": "Automatisch: Raum dieses Knopfs, sonst der erste",
+          "none": "Keiner"
+        }
       }
     }
   }

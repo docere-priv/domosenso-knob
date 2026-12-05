@@ -79,6 +79,17 @@ def test_screens_found_by_contract():
     assert screens(snap)[0] == {"entity": SCREEN, "label": "Frame", "area": "living_room"}
 
 
+@pytest.mark.parametrize(("contract", "found"), [
+    (1, True), ("1", True), (" 1 ", True), (2, False), ("2", False), ("x", False), ("", False),
+    (True, False), (None, False), ("1.5", False)])
+def test_contract_may_arrive_as_text(contract, found):
+    # A template sensor's attributes can come rendered as text: "1" is contract 1.
+    snap = home(**{SCREEN: screen_state(contract=contract)})
+    assert bool(screens(snap)) is found
+    model = model_of(snap)
+    assert ("screen" in model["apps"]) is found
+
+
 def test_chosen_screen_prefers_the_knobs_area():
     both = {OTHER: screen_state(area="hall", label="Hall frame"), SCREEN: screen_state()}
     snap = home(**both)

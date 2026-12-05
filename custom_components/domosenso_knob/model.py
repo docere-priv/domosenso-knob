@@ -495,6 +495,19 @@ def _screen_label(entity: str, state: EntityState) -> str:
     return label if isinstance(label, str) and label else entity
 
 
+def speaks_contract(value: Any) -> bool:
+    """Whether a `screen_contract` attribute is the version the knob speaks: the number, or text
+    that reads as that whole number (a template sensor's attributes can arrive rendered as text)."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, str):
+        try:
+            value = int(value.strip())
+        except ValueError:
+            return False
+    return isinstance(value, (int, float)) and value == SCREEN_CONTRACT
+
+
 def screens(snapshot: Snapshot) -> list[dict]:
     """The screens Home Assistant has, by entity id: each `sensor.*_screen` whose
     `screen_contract` is the one the knob speaks (SCREEN_CONTRACT), as
@@ -503,8 +516,7 @@ def screens(snapshot: Snapshot) -> list[dict]:
     out = []
     for entity in sorted(e for e in snapshot.states if e.startswith("sensor.") and e.endswith("_screen")):
         state = snapshot.states[entity]
-        contract = state.attributes.get("screen_contract")
-        if isinstance(contract, bool) or contract != SCREEN_CONTRACT:
+        if not speaks_contract(state.attributes.get("screen_contract")):
             continue
         area = state.attributes.get("area")
         out.append({"entity": entity, "label": _screen_label(entity, state),

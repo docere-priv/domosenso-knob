@@ -50,7 +50,7 @@
       "screen": {
         "name": "Bildschirm",
         "state": {
-          "auto": "Automatisch (dieser Raum)",
+          "auto": "Automatisch: Raum dieses Knopfs, sonst der erste",
           "none": "Keiner"
         }
       }

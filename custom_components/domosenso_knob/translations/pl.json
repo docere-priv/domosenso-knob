@@ -50,7 +50,7 @@
       "screen": {
         "name": "Ekran",
         "state": {
-          "auto": "Automatycznie (ten pokój)",
+          "auto": "Automatycznie: pokój tego pokrętła, inaczej pierwszy",
           "none": "Brak"
         }
       }

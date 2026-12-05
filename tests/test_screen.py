@@ -91,6 +91,19 @@ def test_chosen_screen_prefers_the_knobs_area():
     assert chosen_screen(home(), KnobSettings(), "living_room") is None
 
 
+@pytest.mark.parametrize("lang,word", [("en", "Automatic"), ("de", "Automatisch"), ("pl", "Automatycznie")])
+def test_screen_select_auto_label_says_the_rule(lang, word):
+    """Automatic is the knob's room's screen, else the first (chosen_screen): the label names both,
+    never "this room" alone, since a knob in a room without a screen drives the first."""
+    import json
+    from pathlib import Path
+
+    path = Path(__file__).parent.parent / "custom_components" / "domosenso_knob" / "translations" / f"{lang}.json"
+    label = json.loads(path.read_text(encoding="utf-8"))["entity"]["select"]["screen"]["state"]["auto"]
+    assert label.startswith(word + ":")
+    assert "(" not in label
+
+
 def test_settings_read_the_screen_option():
     assert settings_from_options({}).screen == "auto"
     assert settings_from_options({"screen": "none"}).screen == "none"

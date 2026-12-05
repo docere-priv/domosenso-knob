@@ -50,7 +50,7 @@
       "screen": {
         "name": "Screen",
         "state": {
-          "auto": "Automatic (this room)",
+          "auto": "Automatic: this knob's room, else the first",
           "none": "None"
         }
       }

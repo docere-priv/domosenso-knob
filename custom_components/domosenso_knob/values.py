@@ -5,12 +5,17 @@ Pure Python: nothing here imports Home Assistant.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from .const import AIR_FALLING, AIR_LIMIT, COMFORT_LIMIT, HOME_ID, LAUNCHER_VIEW, SOUND_VIEW
-from .model import GONE, EntityState, Snapshot, area_parts, climate_sensors, comfort_room, spl_offset
+from .const import (
+    AIR_FALLING, AIR_LIMIT, COMFORT_LIMIT, HOME_ID, LAUNCHER_VIEW, MAX_SCREENS, SCREEN_IDS, SCREEN_VIEW, SOUND_VIEW, STRINGS)
+from .model import GONE, EntityState, Snapshot, _Cuts, area_parts, climate_sensors, comfort_room, spl_offset
+
+# The Screen values' cuts already warned about (values are built on every push: each cut warns once
+# until it changes).
+_screen_cuts_logged: set[str] = set()
 
 
 def _percent(value: float) -> int:
@@ -277,6 +282,39 @@ def _sound(snapshot: Snapshot, entry: dict | None, samples: Sequence[float]) -> 
             "online": level is not None and level.state not in GONE}
 
 
+def _flag(value: Any) -> bool:
+    """A contract flag: a template attribute may come as a bool or as its text."""
+    if isinstance(value, str):
+        return value.strip().lower() == "true"
+    return value is True
+
+
+def _screen(snapshot: Snapshot, entity: str | None, strings: Mapping[str, str] | None = None) -> dict:
+    """The Screen app's values: the screen's state (one of SCREEN_IDS while it rotates, else off,
+    controls, calendar; `unavailable` without it), `paused`, `views` and its `screens`
+    `[{id, label, icon}]` (cut to MAX_SCREENS; a known id labelled in the knob's language from
+    `strings`, another by the sensor's label; labels cut to MAX_LABEL)."""
+    state = snapshot.states.get(entity) if entity else None
+    if state is None:
+        return {"state": "unavailable", "paused": False, "views": False, "screens": []}
+    strings = strings or STRINGS["en"]
+    cuts = _Cuts()
+    listed = state.attributes.get("screens")
+    out = []
+    for item in listed if isinstance(listed, (list, tuple)) else ():
+        if not isinstance(item, Mapping) or not isinstance(item.get("id"), str) or not item["id"]:
+            continue
+        sid = item["id"]
+        label = strings.get(f"screen_{sid}") if sid in SCREEN_IDS else None
+        label = label or item.get("label") or sid
+        icon = item.get("icon")
+        out.append({"id": sid, "label": cuts.label(str(label)), "icon": icon if isinstance(icon, str) else None})
+    out = cuts.items(f"screens of {entity}", out, MAX_SCREENS)
+    cuts.log(_screen_cuts_logged)
+    return {"state": state.state, "paused": _flag(state.attributes.get("paused")),
+            "views": _flag(state.attributes.get("views")), "screens": out}
+
+
 def build_values(snapshot: Snapshot, model: dict, area: str, view: str, *,
                  sound_samples: Sequence[float] = (), now: datetime | None = None) -> dict:
     """The values of one view: only the keys it needs, plus `overview` for the home entry.
@@ -286,7 +324,7 @@ def build_values(snapshot: Snapshot, model: dict, area: str, view: str, *,
 
     The room's `launcher` bundles its summary (the launcher's centre) with its player's and its
     light's values (the ring's live states), the parts it has. `media` and `light` are the room's
-    own (light: one entry per target); `carousel` (a summary) and `climate` serve any area, Home's rooms included."""
+    own (light: one entry per target), and so is `screen` (the Screen app's, also in the launcher); `carousel` (a summary) and `climate` serve any area, Home's rooms included."""
     out: dict[str, Any] = {"area": area, "view": view}
     room = _room_id(model)
     if area == HOME_ID:
@@ -298,6 +336,12 @@ def build_values(snapshot: Snapshot, model: dict, area: str, view: str, *,
             out["media"] = _media(snapshot, model["media"]["entity"])
         if "light" in model:
             out["light"] = _light_targets(snapshot, model)
+        if "screen" in model:
+            out["screen"] = _screen(snapshot, model["screen"]["entity"], model.get("strings"))
+    elif view == SCREEN_VIEW:
+        # The Screen app: the room's own screen only.
+        entity = (model.get("screen") or {}).get("entity") if area == room else None
+        out["screen"] = _screen(snapshot, entity, model.get("strings"))
     elif view in ("media", "now_playing"):
         # now_playing (the focus view of the Media app's Now playing subpage, after Controls) shows
         # what media shows.

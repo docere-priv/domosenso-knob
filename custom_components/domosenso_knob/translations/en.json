@@ -46,6 +46,13 @@
           "last": "Last used",
           "launcher": "Launcher"
         }
+      },
+      "screen": {
+        "name": "Screen",
+        "state": {
+          "auto": "Automatic (this room)",
+          "none": "None"
+        }
       }
     }
   }

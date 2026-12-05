@@ -46,6 +46,13 @@
           "last": "Ostatnio używany",
           "launcher": "Menu startowe"
         }
+      },
+      "screen": {
+        "name": "Ekran",
+        "state": {
+          "auto": "Automatycznie (ten pokój)",
+          "none": "Brak"
+        }
       }
     }
   }

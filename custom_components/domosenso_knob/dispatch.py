@@ -9,9 +9,13 @@ call (protocol v2: media, light and shortcuts are the room's own), so an event o
   light `target` is the light target's entity id);
 - `tap`: `target` is play | next | prev (media) or `toggle:<entity>` (view light: on ->
   light.turn_off; off -> scene.turn_on of the target's `on_scene`, else light.turn_on);
-- `hold`, `swipe`: local navigation, no call;
+- `hold`, `swipe`: local navigation, no call (except a swipe on view `screen`, below);
 - `focus`: the new area and view, no call (the coordinator pushes values for it);
-- `action`: `target` is a shortcut's entity id, a scene id of any light target or "source:<name>".
+- `action`: `target` is a shortcut's entity id, a scene id of any light target or "source:<name>";
+- view `screen` (the Screen app, the model's `screen`): `action` `screen:<id>` -> the screen's
+  `script.<prefix>_screen_show` with that screen (one of its `screens`), `tap` `play` -> its
+  `_resume` while paused, else `_pause`, `swipe` `left`/`right` -> its `_view_step` +1/-1 while the
+  screen has `views`; only while the screen rotates (its state one of SCREEN_IDS).
 """
 from __future__ import annotations
 
@@ -19,6 +23,7 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
+from .const import SCREEN_IDS, SCREEN_PREFIX, SCREEN_VIEW
 from .model import GONE, EntityState, KnobSettings
 
 _LOGGER = logging.getLogger(__name__)
@@ -182,6 +187,47 @@ def _action(event: Mapping[str, Any], model: Mapping[str, Any], states) -> list[
     return [(domain, service, {"entity_id": target, **extra})]
 
 
+_SWIPE_STEPS = {"left": 1, "right": -1}
+
+
+def _flag(value: Any) -> bool:
+    """A contract flag: a template attribute may come as a bool or as its text."""
+    if isinstance(value, str):
+        return value.strip().lower() == "true"
+    return value is True
+
+
+def _screen(event: Mapping[str, Any], model: Mapping[str, Any], states) -> list[Call]:
+    """The Screen app's calls: the screen's scripts, named by its sensor (`sensor.<prefix>_screen` ->
+    `script.<prefix>_screen_show`, `_pause`, `_resume`, `_view_step`). Only while the screen rotates
+    (its state one of SCREEN_IDS): off, in its controls, in its calendar or unavailable it calls
+    nothing. Without `states` nothing either: the screen's own state decides every call."""
+    entity = (model.get("screen") or {}).get("entity")
+    if not entity or states is None or not entity.startswith("sensor.") or not entity.endswith("_screen"):
+        return []
+    state = states.get(entity)
+    if state is None or state.state not in SCREEN_IDS:
+        return []
+    prefix = entity[len("sensor."):-len("_screen")]
+    kind, target = event.get("kind"), event.get("target")
+    if kind == "action":
+        if not isinstance(target, str) or not target.startswith(SCREEN_PREFIX):
+            return []
+        wanted = target[len(SCREEN_PREFIX):]
+        listed = state.attributes.get("screens")
+        ids = {s.get("id") for s in listed if isinstance(s, Mapping)} if isinstance(listed, (list, tuple)) else set()
+        if not wanted or wanted not in ids:
+            return []
+        return [("script", "turn_on", {"entity_id": f"script.{prefix}_screen_show", "variables": {"screen": wanted}})]
+    if kind == "tap" and target == "play":
+        script = "resume" if _flag(state.attributes.get("paused")) else "pause"
+        return [("script", "turn_on", {"entity_id": f"script.{prefix}_{script}"})]
+    if kind == "swipe" and target in _SWIPE_STEPS and _flag(state.attributes.get("views")):
+        return [("script", "turn_on", {"entity_id": f"script.{prefix}_view_step",
+                                       "variables": {"step": _SWIPE_STEPS[target]}})]
+    return []
+
+
 def event_to_calls(event: Mapping[str, Any], model: Mapping[str, Any], settings: KnobSettings, *,
                    states: Mapping[str, EntityState] | None = None) -> list[Call]:
     """The (domain, service, data) calls a knob event means; [] for local navigation.
@@ -194,6 +240,8 @@ def event_to_calls(event: Mapping[str, Any], model: Mapping[str, Any], settings:
     if room is None or event.get("area") != room:
         return []
     kind, view = event.get("kind"), event.get("view")
+    if view == SCREEN_VIEW and kind in ("action", "tap", "swipe"):
+        return _screen(event, model, states)
     if kind == "action":
         return _action(event, model, states)
     if kind in ("turn", "tap") and view == "media":

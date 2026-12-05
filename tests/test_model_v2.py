@@ -219,7 +219,8 @@ def test_start_view_options_and_migration():
                                          "app:room", "app:home"]
     for old in ("mode:media", "kitchen/light", "_home", "", "app:covers"):
         assert read_start_view(old) == "last", old
-    for kept in ("last", "launcher", "app:shortcuts", "app:media", "app:light", "app:room", "app:home"):
+    for kept in ("last", "launcher", "app:shortcuts", "app:media", "app:light", "app:room", "app:screen",
+                 "app:home"):
         assert read_start_view(kept) == kept
 
 

@@ -49,9 +49,9 @@ RADAR_AWAY_S = 300
 HOME_ID = "_home"
 
 # The launcher's apps the model lists, in the ring's order, those with something behind them. Room is
-# a ring entry too (between Light and Home), not listed here: the model says it by `room.climate`.
+# a ring entry too (between Light and Screen), not listed here: the model says it by `room.climate`.
 # The launcher's centre previews the highlighted app.
-APPS = ("shortcuts", "media", "light", "home")
+APPS = ("shortcuts", "media", "light", "screen", "home")
 # A room's parts the per-area `views` setting can hide, in the order the knob shows them.
 VIEWS = ("media", "light", "climate")
 # A Hue scene's static attributes (Home Assistant's hue integration, v2): an ordinary scene has them,
@@ -72,6 +72,21 @@ AIR_LIMIT = "input_number.climate_air_{reading}_{bound}"  # bound: fair | poor
 COMFORT_LIMIT = "input_number.climate_air_{room}_{bound}"  # bound: temp_low, temp_high, humidity_low, ...
 AIR_FALLING = frozenset({"score"})
 OUTSIDE_ROOM = "outside"
+
+# The Screen app: a screen that offers the screen contract (catalog components/ramka: the Ramka's
+# `sensor.<prefix>_screen` with `screen_contract: 1`, its scripts `script.<prefix>_screen_show`,
+# `_pause`, `_resume`, `_view_step`). The view the knob shows it in, the contract version the
+# integration speaks, the `action` target's prefix (`screen:<id>`), the screens the knob draws.
+SCREEN_VIEW = "screen"
+SCREEN_CONTRACT = 1
+SCREEN_PREFIX = "screen:"
+MAX_SCREENS = 8
+# The contract's screen ids; the knob labels them from its own strings (`screen_<id>`). Any other
+# state (off, controls, calendar) is not a screen the knob can drive.
+SCREEN_IDS = ("climate", "air", "plants", "photos", "status", "music")
+# The `screen` option: the screen in the knob's area, else the first (auto), none, or a sensor's id.
+SCREEN_AUTO = "auto"
+SCREEN_NONE = "none"
 
 # The knob's on-screen strings, sent in the model.
 STRINGS: dict[str, dict[str, str]] = {
@@ -94,6 +109,11 @@ STRINGS: dict[str, dict[str, str]] = {
         # The Light preview's zones line: the knob writes "<zones_on>: N" (no number before the noun,
         # which would need plurals).
         "zones_on": "zones on",
+        # The Screen app: the state line, the screen's state outside its rotation, the screens' labels.
+        "screen_running": "Rotation", "screen_paused": "Paused", "screen_music_plays": "Music while it plays",
+        "screen_off": "Screen off", "screen_controls": "Shows its controls", "screen_calendar": "Shows the calendar",
+        "screen_climate": "Climate", "screen_air": "Air", "screen_plants": "Plants", "screen_photos": "Photos",
+        "screen_status": "Status", "screen_music": "Music",
     },
     "de": {
         "apartment": "Wohnung", "media": "Medien", "light": "Licht", "scenes": "Szenen",
@@ -110,6 +130,10 @@ STRINGS: dict[str, dict[str, str]] = {
         # The screen when the battery is empty.
         "battery_empty": "Ladegerät anschließen",
         "zones_on": "Zonen an",
+        "screen_running": "Rotation", "screen_paused": "Pausiert", "screen_music_plays": "Musik, solange sie läuft",
+        "screen_off": "Bildschirm aus", "screen_controls": "Zeigt die Steuerung", "screen_calendar": "Zeigt den Kalender",
+        "screen_climate": "Klima", "screen_air": "Luft", "screen_plants": "Pflanzen", "screen_photos": "Fotos",
+        "screen_status": "Status", "screen_music": "Musik",
     },
     "pl": {
         "apartment": "Mieszkanie", "media": "Multimedia", "light": "Światło", "scenes": "Sceny",
@@ -127,6 +151,10 @@ STRINGS: dict[str, dict[str, str]] = {
         # The screen when the battery is empty.
         "battery_empty": "Podłącz ładowarkę",
         "zones_on": "strefy wł.",
+        "screen_running": "Rotacja", "screen_paused": "Wstrzymano", "screen_music_plays": "Muzyka, dopóki gra",
+        "screen_off": "Ekran wył.", "screen_controls": "Pokazuje sterowanie", "screen_calendar": "Pokazuje kalendarz",
+        "screen_climate": "Klimat", "screen_air": "Powietrze", "screen_plants": "Rośliny", "screen_photos": "Zdjęcia",
+        "screen_status": "Status", "screen_music": "Muzyka",
     },
 }
 
@@ -145,6 +173,8 @@ OPT_VOLUME_STEP = "volume_step"
 OPT_BRIGHTNESS_STEP = "brightness_step"
 OPT_START_VIEW = "start_view"
 OPT_ACTIONS = "actions"
+# The screen the knob drives (the Screen app): SCREEN_AUTO, SCREEN_NONE or a sensor's entity id.
+OPT_SCREEN = "screen"
 
 # The ESPHome device's `project:` name, as HA's ESPHome integration splits it into
 # manufacturer and model.
@@ -152,10 +182,10 @@ PROJECT_MANUFACTURER = "domosenso"
 PROJECT_MODEL = "knob"
 
 # The start view after a wake: the last used, the launcher, or an app (`app:room`: the Room app, a
-# ring entry while the room has Climate & air readings). Any other stored value (v1's `_home`, `mode:*`, `<area>/<view>`) reads as START_LAST.
+# ring entry while the room has Climate & air readings; `app:screen`: the Screen app). Any other stored value (v1's `_home`, `mode:*`, `<area>/<view>`) reads as START_LAST.
 START_LAST = "last"
 START_LAUNCHER = "launcher"
-START_APPS = tuple(f"app:{a}" for a in ("shortcuts", "media", "light", "room", "home"))
+START_APPS = tuple(f"app:{a}" for a in ("shortcuts", "media", "light", "room", "screen", "home"))
 START_VIEWS = (START_LAST, START_LAUNCHER, *START_APPS)
 # The view sent with the overview, and the room's launcher view.
 HOME_VIEW = "overview"

@@ -219,3 +219,17 @@ def test_light_toggle_unavailable_no_call(state):
 def test_light_toggle_only_on_the_light_view():
     states = {"light.living_room": EntityState("on", {})}
     assert _toggle(states, view="scenes") == []
+
+
+def test_swipes_stay_local_outside_the_screen_view():
+    # Only the Screen app's swipes leave the knob; elsewhere a swipe is navigation.
+    states = {"media_player.living_room_speaker": EntityState("playing", {})}
+    for view in ("media", "light", "launcher"):
+        assert event_to_calls(event("swipe", view=view, target="left"), MODEL, SETTINGS, states=states) == []
+
+
+def test_screen_view_without_a_screen_calls_nothing():
+    # A model without `screen` (no screen found, or set to none): the Screen app's events call nothing,
+    # and a screen view's action is not taken for a shortcut.
+    assert event_to_calls(event("action", view="screen", target="script.movie_night"), MODEL, SETTINGS) == []
+    assert event_to_calls(event("tap", view="screen", target="play"), MODEL, SETTINGS) == []

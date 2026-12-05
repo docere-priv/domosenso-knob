@@ -31,9 +31,11 @@ def st(state, **attrs):
 
 
 def screen_state(state="climate", *, area="living_room", label="Frame", paused=False, views=False,
-                 listed=None, contract=1):
+                 listed=None, contract=1, pausable=True):
     attrs = {"component": "ramka", "label": label, "area": area, "screens": LIST if listed is None else listed,
              "paused": paused, "views": views}
+    if pausable is not None:
+        attrs["pausable"] = pausable
     if contract is not None:
         attrs["screen_contract"] = contract
     return st(state, **attrs)
@@ -140,7 +142,7 @@ def test_screen_values():
     model = model_of(snap)
     values = build_values(snap, model, "living_room", "screen")
     assert values == {"area": "living_room", "view": "screen", "screen": {
-        "state": "air", "paused": True, "views": True, "screens": LIST}}
+        "state": "air", "paused": True, "pausable": True, "views": True, "screens": LIST}}
     # The launcher carries it too (its Screen preview).
     assert build_values(snap, model, "living_room", "launcher")["screen"] == values["screen"]
     # The six known screens are labelled in the knob's language; another keeps the sensor's label.
@@ -150,6 +152,7 @@ def test_screen_values():
     model = build_model(snap, KnobSettings(), "de", room="living_room")
     found = build_values(snap, model, "living_room", "screen")["screen"]
     assert found["state"] == "off" and found["paused"] is False and found["views"] is False
+    assert found["pausable"] is True
     assert len(found["screens"]) == MAX_SCREENS
     assert found["screens"][0] == {"id": "plants", "label": "Pflanzen", "icon": "mdi:flower"}
     assert found["screens"][1] == {"id": "s0", "label": "Screen 0", "icon": "mdi:image"}
@@ -157,13 +160,16 @@ def test_screen_values():
 
 def test_screen_values_text_flags_and_no_screen():
     # A template attribute can come back as text.
-    snap = home(**{SCREEN: screen_state(paused="True", views="false")})
+    snap = home(**{SCREEN: screen_state(paused="True", views="false", pausable="false")})
     found = build_values(snap, model_of(snap), "living_room", "screen")["screen"]
-    assert (found["paused"], found["views"]) == (True, False)
+    assert (found["paused"], found["pausable"], found["views"]) == (True, False, False)
+    # A screen without the attribute cannot be paused.
+    snap = home(**{SCREEN: screen_state(pausable=None)})
+    assert build_values(snap, model_of(snap), "living_room", "screen")["screen"]["pausable"] is False
     # No screen in the model: an unavailable screen, and nothing in the launcher.
     snap = home()
     assert build_values(snap, model_of(snap), "living_room", "screen")["screen"] == {
-        "state": "unavailable", "paused": False, "views": False, "screens": []}
+        "state": "unavailable", "paused": False, "pausable": False, "views": False, "screens": []}
     assert "screen" not in build_values(snap, model_of(snap), "living_room", "launcher")
 
 
@@ -192,6 +198,18 @@ def test_screen_tap_pauses_or_resumes():
     assert calls(ev("tap", "play"), paused=False) == [("script", "turn_on", {"entity_id": "script.frame_pause"})]
     assert calls(ev("tap", "play"), paused=True) == [("script", "turn_on", {"entity_id": "script.frame_resume"})]
     assert calls(ev("tap", "next")) == []
+
+
+def test_screen_tap_respects_pausable():
+    # Takeover music (or no attribute): a running screen that cannot be paused calls nothing on a tap.
+    assert calls(ev("tap", "play"), state="music", paused=False, pausable=False) == []
+    assert calls(ev("tap", "play"), paused=False, pausable=None) == []
+    # A paused screen can always resume.
+    assert calls(ev("tap", "play"), paused=True, pausable=False) == [
+        ("script", "turn_on", {"entity_id": "script.frame_resume"})]
+    # Choosing a screen and stepping views do not depend on it.
+    assert calls(ev("action", "screen:air"), state="music", pausable=False)[0][2]["entity_id"] == \
+        "script.frame_screen_show"
 
 
 def test_screen_swipe_steps_views():
@@ -261,8 +279,8 @@ async def test_coordinator_screen_app(hass, custom):
     assert ctx.knob.last("set_values")["screen"]["state"] == "climate"
     _ha_screen(hass, ctx.lounge.id, "air", paused=True)
     await later(hass)
-    assert ctx.knob.last("set_values")["screen"] == {"state": "air", "paused": True, "views": False,
-                                                    "screens": LIST}
+    assert ctx.knob.last("set_values")["screen"] == {"state": "air", "paused": True, "pausable": True,
+                                                    "views": False, "screens": LIST}
 
     # A tap calls the screen's script.
     called = []

@@ -194,7 +194,7 @@ without helpers they are null and the knob shows no colours.
 | picks a scene on the wheel | `action` `scene.<id>` (a scene of any light target) | `scene.turn_on` |
 | runs a quick action | `action` `<entity id>` | `automation.trigger`, `script.turn_on`, `scene.turn_on`, `button.press`, `input_button.press` |
 | picks a screen on the Screen app (the wheel settles) | `action` `screen:<id>`, view `screen` | `script.turn_on` of `script.<prefix>_screen_show` with `variables: {screen: <id>}` (an id not in the screen's `screens` is refused) |
-| taps the Screen app | `tap` `play`, view `screen` | `script.turn_on` of `script.<prefix>_resume` while paused, else `script.<prefix>_pause` |
+| taps the Screen app | `tap` `play`, view `screen` | `script.turn_on` of `script.<prefix>_resume` while paused, else `script.<prefix>_pause` while the screen is `pausable` (else nothing) |
 | swipes ← or → on the Screen app | `swipe` `left` or `right`, view `screen` | `script.turn_on` of `script.<prefix>_view_step` with `variables: {step: 1}` (left) or `{step: -1}` (right), only while the screen has `views` |
 | moves to a room or a view | `focus` | none; the integration pushes that view's values |
 | (the knob connects to Home Assistant) | `hello`, `target` its protocol version (`"2"`), `area` and `view` empty | none; the integration sends model, settings and values again |
@@ -231,7 +231,8 @@ values are a room's summary, `_home` the overview.
 
 A screen that offers the **screen contract** (the catalog's Ramka): `sensor.<prefix>_screen` with
 the attributes `screen_contract: 1`, `label`, `area`, `screens` (`[{id, label, icon}]`, in rotation
-order), `paused` and `views`; its state is the screen shown (`climate`, `air`, `plants`, `photos`,
+order), `paused`, `pausable` (whether the screen on now can be paused: false while the music shows in
+takeover and outside the rotation) and `views`; its state is the screen shown (`climate`, `air`, `plants`, `photos`,
 `status`, `music`) or `off`, `controls`, `calendar` when it is not rotating. Its scripts are named
 by the sensor: `script.<prefix>_screen_show` (field `screen`), `script.<prefix>_pause`,
 `script.<prefix>_resume`, `script.<prefix>_view_step` (field `step`).
@@ -241,7 +242,8 @@ picks the knob's (default `auto`: the one whose `area` is the knob's room, else 
 id). While that sensor is available the model carries `screen: {entity, label}` (`label`: the
 screen's own, e.g. "Ramka", the app's name in the ring) and `apps` lists `screen` before `home`.
 The values of view `screen` (`<room>/screen`), and the room's `launcher` values for its preview,
-carry `screen: {state, paused, views, screens: [{id, label, icon}]}`: at most 8 screens, the six
+carry `screen: {state, paused, pausable, views, screens: [{id, label, icon}]}` (`pausable` false
+when the sensor lacks it): at most 8 screens, the six
 known ids labelled in the knob's language (`strings.screen_<id>`), any other by the screen's label.
 The strings `screen_running`, `screen_paused`, `screen_music_plays`, `screen_off`,
 `screen_controls` and `screen_calendar` are the page's state lines. The knob shows a choice at once

@@ -14,7 +14,7 @@ call (protocol v2: media, light and shortcuts are the room's own), so an event o
 - `action`: `target` is a shortcut's entity id, a scene id of any light target or "source:<name>";
 - view `screen` (the Screen app, the model's `screen`): `action` `screen:<id>` -> the screen's
   `script.<prefix>_screen_show` with that screen (one of its `screens`), `tap` `play` -> its
-  `_resume` while paused, else `_pause`, `swipe` `left`/`right` -> its `_view_step` +1/-1 while the
+  `_resume` while paused, else `_pause` while `pausable` (else nothing), `swipe` `left`/`right` -> its `_view_step` +1/-1 while the
   screen has `views`; only while the screen rotates (its state one of SCREEN_IDS).
 """
 from __future__ import annotations
@@ -220,8 +220,12 @@ def _screen(event: Mapping[str, Any], model: Mapping[str, Any], states) -> list[
             return []
         return [("script", "turn_on", {"entity_id": f"script.{prefix}_screen_show", "variables": {"screen": wanted}})]
     if kind == "tap" and target == "play":
-        script = "resume" if _flag(state.attributes.get("paused")) else "pause"
-        return [("script", "turn_on", {"entity_id": f"script.{prefix}_{script}"})]
+        if _flag(state.attributes.get("paused")):
+            return [("script", "turn_on", {"entity_id": f"script.{prefix}_resume"})]
+        # Not pausable (the music in takeover, or no attribute): the tap calls nothing.
+        if not _flag(state.attributes.get("pausable")):
+            return []
+        return [("script", "turn_on", {"entity_id": f"script.{prefix}_pause"})]
     if kind == "swipe" and target in _SWIPE_STEPS and _flag(state.attributes.get("views")):
         return [("script", "turn_on", {"entity_id": f"script.{prefix}_view_step",
                                        "variables": {"step": _SWIPE_STEPS[target]}})]

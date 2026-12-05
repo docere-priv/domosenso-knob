@@ -291,12 +291,13 @@ def _flag(value: Any) -> bool:
 
 def _screen(snapshot: Snapshot, entity: str | None, strings: Mapping[str, str] | None = None) -> dict:
     """The Screen app's values: the screen's state (one of SCREEN_IDS while it rotates, else off,
-    controls, calendar; `unavailable` without it), `paused`, `views` and its `screens`
+    controls, calendar; `unavailable` without it), `paused`, `pausable` (whether the screen on now
+    can be paused; false without the attribute), `views` and its `screens`
     `[{id, label, icon}]` (cut to MAX_SCREENS; a known id labelled in the knob's language from
     `strings`, another by the sensor's label; labels cut to MAX_LABEL)."""
     state = snapshot.states.get(entity) if entity else None
     if state is None:
-        return {"state": "unavailable", "paused": False, "views": False, "screens": []}
+        return {"state": "unavailable", "paused": False, "pausable": False, "views": False, "screens": []}
     strings = strings or STRINGS["en"]
     cuts = _Cuts()
     listed = state.attributes.get("screens")
@@ -312,7 +313,7 @@ def _screen(snapshot: Snapshot, entity: str | None, strings: Mapping[str, str] |
     out = cuts.items(f"screens of {entity}", out, MAX_SCREENS)
     cuts.log(_screen_cuts_logged)
     return {"state": state.state, "paused": _flag(state.attributes.get("paused")),
-            "views": _flag(state.attributes.get("views")), "screens": out}
+            "pausable": _flag(state.attributes.get("pausable")), "views": _flag(state.attributes.get("views")), "screens": out}
 
 
 def build_values(snapshot: Snapshot, model: dict, area: str, view: str, *,

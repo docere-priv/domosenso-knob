@@ -257,6 +257,19 @@ def test_screen_events_call_nothing_outside_ambient(state):
     assert event_to_calls(ev("tap", "play"), model, KnobSettings()) == []
 
 
+def test_a_screen_with_its_own_views_is_driven_by_its_listed_ids():
+    """A screen other than the Ramka (the media screen) rotates through ids of its own: a state it
+    lists in `screens` is a running screen, so choosing, pausing and resuming call its scripts."""
+    own = [{"id": "now_playing", "label": "Now playing", "icon": "mdi:music"},
+           {"id": "lyrics", "label": "Lyrics", "icon": "mdi:book-open-variant"}]
+    assert calls(ev("action", "screen:lyrics"), state="now_playing", listed=own) == [
+        ("script", "turn_on", {"entity_id": "script.frame_screen_show", "variables": {"screen": "lyrics"}})]
+    assert calls(ev("tap", "play"), state="lyrics", listed=own, paused=True) == [
+        ("script", "turn_on", {"entity_id": "script.frame_resume"})]
+    # A state it does not list (and none of the Ramka's) is still not a running screen.
+    assert calls(ev("tap", "play"), state="standby", listed=own) == []
+
+
 def test_screen_events_without_screen_in_model():
     snap = home()
     assert event_to_calls(ev("action", "screen:air"), model_of(snap), KnobSettings(), states=states_of(snap)) == []

@@ -15,7 +15,7 @@ call (protocol v2: media, light and shortcuts are the room's own), so an event o
 - view `screen` (the Screen app, the model's `screen`): `action` `screen:<id>` -> the screen's
   `script.<prefix>_screen_show` with that screen (one of its `screens`), `tap` `play` -> its
   `_resume` while paused, else `_pause` while `pausable` (else nothing), `swipe` `left`/`right` -> its `_view_step` +1/-1 while the
-  screen has `views`; only while the screen rotates (its state one of SCREEN_IDS).
+  screen has `views`; only while the screen rotates (its state one of SCREEN_IDS or of its own `screens`).
 """
 from __future__ import annotations
 
@@ -200,13 +200,19 @@ def _flag(value: Any) -> bool:
 def _screen(event: Mapping[str, Any], model: Mapping[str, Any], states) -> list[Call]:
     """The Screen app's calls: the screen's scripts, named by its sensor (`sensor.<prefix>_screen` ->
     `script.<prefix>_screen_show`, `_pause`, `_resume`, `_view_step`). Only while the screen rotates
-    (its state one of SCREEN_IDS): off, in its controls, in its calendar or unavailable it calls
+    (its state one of SCREEN_IDS or of its own `screens`): off, in its controls, in its calendar or unavailable it calls
     nothing. Without `states` nothing either: the screen's own state decides every call."""
     entity = (model.get("screen") or {}).get("entity")
     if not entity or states is None or not entity.startswith("sensor.") or not entity.endswith("_screen"):
         return []
     state = states.get(entity)
-    if state is None or state.state not in SCREEN_IDS:
+    if state is None:
+        return []
+    # A running screen shows one of the Ramka's pages or one of the ids its own `screens` list (a
+    # screen with views of its own, such as the media screen); off, controls, calendar never are.
+    listed = state.attributes.get("screens")
+    own = {s.get("id") for s in listed if isinstance(s, Mapping)} if isinstance(listed, (list, tuple)) else set()
+    if state.state not in SCREEN_IDS and state.state not in own:
         return []
     prefix = entity[len("sensor."):-len("_screen")]
     kind, target = event.get("kind"), event.get("target")

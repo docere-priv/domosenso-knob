@@ -73,8 +73,10 @@ class KnobScreenSwitch(KnobSettingEntity, SwitchEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        # The settings card names the switch by the screen's label and colour, found from here.
-        return {"screen": self.sensor}
+        # The settings card names the switch by the screen's label and shows its app's colour (`tint`,
+        # while the screen is an app on the knob's ring).
+        tint = next((s["tint"] for s in self.coordinator.model.get("screens", ()) if s["entity"] == self.sensor), None)
+        return {"screen": self.sensor, "tint": tint}
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         await self.coordinator.async_set_screen_on(self.sensor, True)

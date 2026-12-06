@@ -345,6 +345,7 @@ async def test_coordinator_screen_apps(hass, custom):
     # A switch per screen, on by default; the Screen select is gone.
     switch = hass.states.get("switch.knob_one_screen_frame")
     assert switch.state == "on" and switch.attributes["screen"] == SCREEN
+    assert switch.attributes["tint"] == "purple"
     assert switch.attributes["friendly_name"].endswith("Screen Frame")
     assert hass.states.get("select.knob_one_screen") is None
     assert f"app:screen:{SCREEN}" in hass.states.get("select.knob_one_start_view").attributes["options"]
@@ -385,6 +386,7 @@ async def test_coordinator_screen_apps(hass, custom):
     assert "screen" not in ctx.knob.last("set_model")["apps"]
     assert ctx.entry.options["screens_off"] == [SCREEN]
     assert hass.states.get("switch.knob_one_screen_frame").state == "off"
+    assert hass.states.get("switch.knob_one_screen_frame").attributes["tint"] is None
     await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.knob_one_screen_frame"}, blocking=True)
     await hass.async_block_till_done()
     assert "screen" in ctx.knob.last("set_model")["apps"]

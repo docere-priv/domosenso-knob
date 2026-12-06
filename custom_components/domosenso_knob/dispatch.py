@@ -12,7 +12,9 @@ call (protocol v2: media, light and shortcuts are the room's own), so an event o
 - `hold`, `swipe`: local navigation, no call (except a swipe on view `screen`, below);
 - `focus`: the new area and view, no call (the coordinator pushes values for it);
 - `action`: `target` is a shortcut's entity id, a scene id of any light target or "source:<name>";
-- view `screen` (the Screen app, the model's `screen`): `action` `screen:<id>` -> the screen's
+- view `screen` (the Screen apps, the model's `screens`; amendment 26): the target ends in
+  `@<sensor>`, the screen it is for (one the model lists, else nothing); without it (a knob not yet
+  flashed) the first screen. `action` `screen:<id>` -> the screen's
   `script.<prefix>_screen_show` with that screen (one of its `screens`), `tap` `play` -> its
   `_resume` while paused, else `_pause` while `pausable` (else nothing), `swipe` `left`/`right` -> its `_view_step` +1/-1 while the
   screen has `views`; only while the screen rotates (its state one of SCREEN_IDS or of its own `screens`).
@@ -23,7 +25,7 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-from .const import SCREEN_IDS, SCREEN_PREFIX, SCREEN_VIEW
+from .const import SCREEN_AT, SCREEN_IDS, SCREEN_PREFIX, SCREEN_VIEW
 from .model import GONE, EntityState, KnobSettings
 
 _LOGGER = logging.getLogger(__name__)
@@ -197,12 +199,22 @@ def _flag(value: Any) -> bool:
     return value is True
 
 
+def _screen_of(target: Any, model: Mapping[str, Any]) -> tuple[str | None, Any]:
+    """The screen an event on view `screen` is for and its target without the suffix: `<what>@<sensor>`
+    names one of the model's `screens` (another sensor: None); a target without `@` is for the first."""
+    listed = [s["entity"] for s in model.get("screens", ()) if isinstance(s, Mapping)]
+    if isinstance(target, str) and SCREEN_AT in target:
+        what, _, entity = target.rpartition(SCREEN_AT)
+        return (entity if entity in listed else None), what
+    return (listed[0] if listed else None), target
+
+
 def _screen(event: Mapping[str, Any], model: Mapping[str, Any], states) -> list[Call]:
     """The Screen app's calls: the screen's scripts, named by its sensor (`sensor.<prefix>_screen` ->
     `script.<prefix>_screen_show`, `_pause`, `_resume`, `_view_step`). Only while the screen rotates
     (its state one of SCREEN_IDS or of its own `screens`): off, in its controls, in its calendar or unavailable it calls
     nothing. Without `states` nothing either: the screen's own state decides every call."""
-    entity = (model.get("screen") or {}).get("entity")
+    entity, target = _screen_of(event.get("target"), model)
     if not entity or states is None or not entity.startswith("sensor.") or not entity.endswith("_screen"):
         return []
     state = states.get(entity)
@@ -215,7 +227,7 @@ def _screen(event: Mapping[str, Any], model: Mapping[str, Any], states) -> list[
     if state.state not in SCREEN_IDS and state.state not in own:
         return []
     prefix = entity[len("sensor."):-len("_screen")]
-    kind, target = event.get("kind"), event.get("target")
+    kind = event.get("kind")
     if kind == "action":
         if not isinstance(target, str) or not target.startswith(SCREEN_PREFIX):
             return []

@@ -68,8 +68,8 @@ after the device, so a knob in an area may get the area's name in front):
 | `number.<knob>_active_brightness` | backlight level when in use (translation key `active_level`) | 10-100 % | 40 |
 | `number.<knob>_volume_step` | volume change per detent | 1-20 % | 1 |
 | `number.<knob>_brightness_step` | brightness change per detent | 1-25 % | 5 |
-| `select.<knob>_start_view` | the screen after a wake: `last` (last used), `launcher`, or an app the room has: `app:shortcuts`, `app:media`, `app:light`, `app:room` (when the room has Climate & air readings), `app:screen` (when the knob has a screen), `app:home`. A v1 value (`_home`, `mode:*`, `<area>/<view>`) reads as `last` | | `last` |
-| `select.<knob>_screen` | the screen the Screen app drives: `auto` (the screen whose `area` is the knob's room, else the first by entity id), `none`, or a screen's sensor (`sensor.<prefix>_screen`) | | `auto` |
+| `select.<knob>_start_view` | the screen after a wake: `last` (last used), `launcher`, or an app the room has: `app:shortcuts`, `app:media`, `app:light`, `app:room` (when the room has Climate & air readings), `app:screen:<sensor>` (one per Screen app; an older `app:screen` is the first), `app:home`. A v1 value (`_home`, `mode:*`, `<area>/<view>`) reads as `last` | | `last` |
+| `switch.<knob>_screen_<prefix>` | one per screen with the screen contract (`sensor.<prefix>_screen`): its Screen app on the knob's ring; a screen found later gets its switch, on; a screen gone keeps its switch, unavailable. Replaces the `screen` select of 0.x: its choice is migrated once (`none`: every screen off; a chosen screen: the others off) | on / off | on |
 
 The screen has three states: active, dimmed after `dim_after`, off after `off_after` (the knob sends
 `off_after_s` in `knob_set_settings`, an additive key of protocol v1). The radar link switches the
@@ -193,9 +193,9 @@ without helpers they are null and the knob shows no colours.
 | picks an input on the wheel | `action` `source:<name>` | `media_player.select_source` (an input the player no longer has is refused) |
 | picks a scene on the wheel | `action` `scene.<id>` (a scene of any light target) | `scene.turn_on` |
 | runs a quick action | `action` `<entity id>` | `automation.trigger`, `script.turn_on`, `scene.turn_on`, `button.press`, `input_button.press` |
-| picks a screen on the Screen app (the wheel settles) | `action` `screen:<id>`, view `screen` | `script.turn_on` of `script.<prefix>_screen_show` with `variables: {screen: <id>}` (an id not in the screen's `screens` is refused) |
-| taps the Screen app | `tap` `play`, view `screen` | `script.turn_on` of `script.<prefix>_resume` while paused, else `script.<prefix>_pause` while the screen is `pausable` (else nothing) |
-| swipes ← or → on the Screen app | `swipe` `left` or `right`, view `screen` | `script.turn_on` of `script.<prefix>_view_step` with `variables: {step: 1}` (left) or `{step: -1}` (right), only while the screen has `views` |
+| picks a page on a Screen app (the wheel settles) | `action` `screen:<id>@<sensor>`, view `screen` | `script.turn_on` of `script.<prefix>_screen_show` with `variables: {screen: <id>}` (an id not in the screen's `screens` is refused) |
+| taps a Screen app | `tap` `play@<sensor>`, view `screen` | `script.turn_on` of `script.<prefix>_resume` while paused, else `script.<prefix>_pause` while the screen is `pausable` (else nothing) |
+| swipes ← or → on a Screen app | `swipe` `left@<sensor>` or `right@<sensor>`, view `screen` | `script.turn_on` of `script.<prefix>_view_step` with `variables: {step: 1}` (left) or `{step: -1}` (right), only while the screen has `views` |
 | moves to a room or a view | `focus` | none; the integration pushes that view's values |
 | (the knob connects to Home Assistant) | `hello`, `target` its protocol version (`"2"`), `area` and `view` empty | none; the integration sends model, settings and values again |
 | the screen goes off, or comes back from off (also after a `hello` while off) | `screen`, `target` `off` or `on`, `area` and `view` empty | none; while off, Sound's once-a-second level pushes wait, and `on` sends the current values at once |
@@ -219,7 +219,7 @@ wake, a dropped connection), and again 5 s later and every 30 s while it has no 
 other count once. HA's ESPHome integration keeps a knob with deep sleep available across a
 disconnect, so its entities alone do not show a reconnect; the integration still also connects
 when they come back from unavailable (older firmware without `hello`). The model is
-`{v: 2, lang, strings, room: {id, label, climate} | null, apps, media?, sound?, light?, shortcuts?, screen?, home}`
+`{v: 2, lang, strings, room: {id, label, climate} | null, apps, media?, sound?, light?, shortcuts?, screens?, screen?, home}`
 (`light`: `{targets: [{entity, label, scenes: [{id, label}], on_scene}]}`, the room's light named by
 the room, then its zones; its values `{targets: [{on, brightness, scene}]}` in the same order):
 `apps` in the launcher's order (`shortcuts`, `media`, `light`, `screen`, `home`), only those with
@@ -237,19 +237,25 @@ takeover and outside the rotation) and `views`; its state is the screen shown (`
 by the sensor: `script.<prefix>_screen_show` (field `screen`), `script.<prefix>_pause`,
 `script.<prefix>_resume`, `script.<prefix>_view_step` (field `step`).
 
-The integration finds every `sensor.*_screen` with `screen_contract: 1`; the `screen` select
-picks the knob's (default `auto`: the one whose `area` is the knob's room, else the first by entity
-id). While that sensor is available the model carries `screen: {entity, label}` (`label`: the
-screen's own, e.g. "Ramka", the app's name in the ring) and `apps` lists `screen` before `home`.
-The values of view `screen` (`<room>/screen`), and the room's `launcher` values for its preview,
-carry `screen: {state, paused, pausable, views, screens: [{id, label, icon}]}` (`pausable` false
-when the sensor lacks it): at most 8 screens, the six
+The integration finds every `sensor.*_screen` with `screen_contract: 1`; each is a **Screen app** of
+its own (SPEC-059 amendment 26) while its switch is on: at most 3, those whose `area` is the knob's
+room first, then the others, each group by label. The model carries `screens: [{entity, label,
+tint}]` (`label`: the screen's own, e.g. "Ramka", the app's name on the ring; `tint`: its colour,
+`purple` for `component: ramka`, `pink` for `component: media-screen`, `teal` for any other, a
+second screen of a kind the next free of these) and `apps` lists `screen` once, before `home`. For
+one version the model also carries `screen: {entity, label}` (the first), so a knob not yet
+flashed keeps one Screen app. Events on view `screen` name their screen with `@<sensor>`; a target
+without it is for the first screen.
+The values of view `screen` (`<room>/screen`), and the room's `launcher` values for its previews,
+carry `screens: [{entity, state, paused, pausable, views, pages: [{id, label, icon}]}]`, one per model
+screen in its order (`pausable` false when the sensor lacks it), and for one version `screen`, the
+first one's values as amendment 24 had them (`pages` named `screens`): at most 8 pages, the six
 known ids labelled in the knob's language (`strings.screen_<id>`), any other by the screen's label.
 The strings `screen_running`, `screen_paused`, `screen_music_plays`, `screen_off`,
 `screen_controls` and `screen_calendar` are the page's state lines. The knob shows a choice at once
 and settles the wheel itself; the integration pushes the sensor's state as it changes (the Ramka's
-own rotation included), and rebuilds the model when the screen appears, becomes unavailable or the
-select changes. Events: see the table above.
+own rotation included), and rebuilds the model when a screen appears, becomes unavailable or its
+switch changes. Events: see the table above.
 
 Limits: 12 shortcuts per list (24 in all), 16 Home entries, 6 light targets with 24 scenes each, 8 sources, 48
 characters per label (a source name travels whole, for `select_source`; the knob cuts it for

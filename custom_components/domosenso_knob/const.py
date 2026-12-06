@@ -84,7 +84,17 @@ MAX_SCREENS = 8
 # The contract's screen ids; the knob labels them from its own strings (`screen_<id>`). Any other
 # state (off, controls, calendar) is not a screen the knob can drive.
 SCREEN_IDS = ("climate", "air", "plants", "photos", "status", "music")
-# The `screen` option: the screen in the knob's area, else the first (auto), none, or a sensor's id.
+# The screens the knob drives, each its own app on the ring (SPEC-059 amendment 26): at most this many.
+MAX_SCREEN_APPS = 3
+# Each Screen app's colour (`tint`), chosen by the screen's `component`: the Ramka purple, the media
+# screen pink, any other teal; a second screen of a kind takes the next free tint in this order.
+SCREEN_TINTS = ("purple", "pink", "teal")
+SCREEN_TINT_BY_COMPONENT = {"ramka": "purple", "media-screen": "pink"}
+SCREEN_TINT_OTHER = "teal"
+# The event target's screen suffix: `<what>@<sensor>` names the screen it is for.
+SCREEN_AT = "@"
+# The `screen` select's option before amendment 26 (auto, none or a sensor's id): read once, to
+# turn it into `screens_off`.
 SCREEN_AUTO = "auto"
 SCREEN_NONE = "none"
 
@@ -173,8 +183,11 @@ OPT_VOLUME_STEP = "volume_step"
 OPT_BRIGHTNESS_STEP = "brightness_step"
 OPT_START_VIEW = "start_view"
 OPT_ACTIONS = "actions"
-# The screen the knob drives (the Screen app): SCREEN_AUTO, SCREEN_NONE or a sensor's entity id.
+# Before amendment 26, the one screen the knob drove: SCREEN_AUTO, SCREEN_NONE or a sensor's entity
+# id. Migrated once into OPT_SCREENS_OFF and removed.
 OPT_SCREEN = "screen"
+# The screens switched off (their sensors' entity ids): every other screen found is on.
+OPT_SCREENS_OFF = "screens_off"
 
 # The ESPHome device's `project:` name, as HA's ESPHome integration splits it into
 # manufacturer and model.
@@ -182,11 +195,14 @@ PROJECT_MANUFACTURER = "domosenso"
 PROJECT_MODEL = "knob"
 
 # The start view after a wake: the last used, the launcher, or an app (`app:room`: the Room app, a
-# ring entry while the room has Climate & air readings; `app:screen`: the Screen app). Any other stored value (v1's `_home`, `mode:*`, `<area>/<view>`) reads as START_LAST.
+# ring entry while the room has Climate & air readings; `app:screen:<sensor>`: that screen's app;
+# `app:screen`, stored before amendment 26: the first Screen app). Any other stored value (v1's
+# `_home`, `mode:*`, `<area>/<view>`) reads as START_LAST.
 START_LAST = "last"
 START_LAUNCHER = "launcher"
 START_APPS = tuple(f"app:{a}" for a in ("shortcuts", "media", "light", "room", "screen", "home"))
 START_VIEWS = (START_LAST, START_LAUNCHER, *START_APPS)
+START_SCREEN_PREFIX = "app:screen:"
 # The view sent with the overview, and the room's launcher view.
 HOME_VIEW = "overview"
 LAUNCHER_VIEW = "launcher"

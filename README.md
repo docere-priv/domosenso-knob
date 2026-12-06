@@ -24,7 +24,7 @@ the board, the first flash, using the knob). The protocol between the two is spe
   | domosenso_knob | protocol | knob (catalog component) |
   |---|---|---|
   | 0.1.0 | v1 | 0.1.0 |
-  | unreleased | v2 (the knob's room) | unreleased |
+  | 0.2.0 | v2 | 0.2.0 |
 
   On a mismatch the knob shows "Update the integration".
 

@@ -316,6 +316,27 @@ def _screen(snapshot: Snapshot, entity: str | None, strings: Mapping[str, str] |
             "pausable": _flag(state.attributes.get("pausable")), "views": _flag(state.attributes.get("views")), "screens": out}
 
 
+def _screen_apps(snapshot: Snapshot, model: Mapping[str, Any]) -> list[dict]:
+    """Every Screen app's values (amendment 26), in the model's order: `{entity, state, paused,
+    pausable, views, pages}`, `pages` being amendment 24's `screens`."""
+    out = []
+    for app in model.get("screens", ()):
+        one = _screen(snapshot, app["entity"], model.get("strings"))
+        out.append({"entity": app["entity"], **{k: v for k, v in one.items() if k != "screens"},
+                    "pages": one["screens"]})
+    return out
+
+
+def _add_screens(out: dict, snapshot: Snapshot, model: Mapping[str, Any]) -> None:
+    """`screens`, and for one version amendment 24's `screen` (the first screen's values), which a
+    knob not yet flashed reads."""
+    apps = _screen_apps(snapshot, model)
+    out["screens"] = apps
+    first = apps[0] if apps else None
+    out["screen"] = ({**{k: v for k, v in first.items() if k not in ("entity", "pages")}, "screens": first["pages"]}
+                     if first else _screen(snapshot, None))
+
+
 def build_values(snapshot: Snapshot, model: dict, area: str, view: str, *,
                  sound_samples: Sequence[float] = (), now: datetime | None = None) -> dict:
     """The values of one view: only the keys it needs, plus `overview` for the home entry.
@@ -325,7 +346,7 @@ def build_values(snapshot: Snapshot, model: dict, area: str, view: str, *,
 
     The room's `launcher` bundles its summary (the launcher's centre) with its player's and its
     light's values (the ring's live states), the parts it has. `media` and `light` are the room's
-    own (light: one entry per target), and so is `screen` (the Screen app's, also in the launcher); `carousel` (a summary) and `climate` serve any area, Home's rooms included."""
+    own (light: one entry per target), and so are `screens` (the Screen apps', also in the launcher); `carousel` (a summary) and `climate` serve any area, Home's rooms included."""
     out: dict[str, Any] = {"area": area, "view": view}
     room = _room_id(model)
     if area == HOME_ID:
@@ -337,12 +358,11 @@ def build_values(snapshot: Snapshot, model: dict, area: str, view: str, *,
             out["media"] = _media(snapshot, model["media"]["entity"])
         if "light" in model:
             out["light"] = _light_targets(snapshot, model)
-        if "screen" in model:
-            out["screen"] = _screen(snapshot, model["screen"]["entity"], model.get("strings"))
+        if "screens" in model:
+            _add_screens(out, snapshot, model)
     elif view == SCREEN_VIEW:
-        # The Screen app: the room's own screen only.
-        entity = (model.get("screen") or {}).get("entity") if area == room else None
-        out["screen"] = _screen(snapshot, entity, model.get("strings"))
+        # The Screen apps: the room's own screens only, all of them (the push serves whichever is open).
+        _add_screens(out, snapshot, model if area == room else {})
     elif view in ("media", "now_playing"):
         # now_playing (the focus view of the Media app's Now playing subpage, after Controls) shows
         # what media shows.

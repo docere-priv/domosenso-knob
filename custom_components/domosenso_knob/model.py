@@ -19,7 +19,7 @@ from typing import Any
 from .const import (
     APPS, AUDIO_COMPONENT, AUDIO_NODE_PREFIX, AUDIO_OFFSET, CLIMATE_DEVICE_CLASSES, CLIMATE_READINGS, HOME_ID, MAX_ACTIONS, MAX_HOME, MAX_LABEL, MAX_MODEL_BYTES,
     HUE_STATIC_SCENE_ATTRIBUTES, MAX_SCENES, MAX_SHORTCUTS, MAX_SOURCES, MAX_TARGETS, MODEL_WARN_BYTES, PROTOCOL_VERSION,
-    SCREEN_AUTO, SCREEN_CONTRACT, SCREEN_NONE, STRINGS, VIEWS)
+    MAX_SCREEN_APPS, SCREEN_CONTRACT, SCREEN_TINT_BY_COMPONENT, SCREEN_TINT_OTHER, SCREEN_TINTS, STRINGS, VIEWS)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -91,8 +91,9 @@ class KnobSettings:
     volume_step: int = 1
     brightness_step: int = 5
     actions: tuple[QuickAction, ...] = ()
-    # The screen the Screen app drives: "auto", "none" or a sensor's entity id (const.OPT_SCREEN).
-    screen: str = SCREEN_AUTO
+    # The screens switched off (their sensors' ids, const.OPT_SCREENS_OFF): every other found screen
+    # is a Screen app.
+    screens_off: tuple[str, ...] = ()
 
 
 def snapshot_from_dict(raw: Mapping[str, Any]) -> Snapshot:
@@ -511,30 +512,38 @@ def speaks_contract(value: Any) -> bool:
 def screens(snapshot: Snapshot) -> list[dict]:
     """The screens Home Assistant has, by entity id: each `sensor.*_screen` whose
     `screen_contract` is the one the knob speaks (SCREEN_CONTRACT), as
-    `{entity, label, area}` (`area`: the area id the screen says it is in, or None). An unavailable
-    sensor has no attributes, so it is not found."""
+    `{entity, label, area, component}` (`area`: the area id the screen says it is in, or None;
+    `component`: the catalog component it says it comes from, or None). An unavailable sensor has
+    no attributes, so it is not found."""
     out = []
     for entity in sorted(e for e in snapshot.states if e.startswith("sensor.") and e.endswith("_screen")):
         state = snapshot.states[entity]
         if not speaks_contract(state.attributes.get("screen_contract")):
             continue
         area = state.attributes.get("area")
+        component = state.attributes.get("component")
         out.append({"entity": entity, "label": _screen_label(entity, state),
-                    "area": area if isinstance(area, str) and area else None})
+                    "area": area if isinstance(area, str) and area else None,
+                    "component": component if isinstance(component, str) and component else None})
     return out
 
 
-def chosen_screen(snapshot: Snapshot, settings: KnobSettings, room: str | None) -> str | None:
-    """The screen the knob drives: none for SCREEN_NONE, the sensor the settings name, else (auto)
-    the found screen whose `area` is the knob's room, else the first found; None without one."""
-    choice = settings.screen
-    if choice == SCREEN_NONE:
-        return None
-    if choice != SCREEN_AUTO:
-        return choice
-    found = screens(snapshot)
-    return next((s["entity"] for s in found if room and s["area"] == room),
-                found[0]["entity"] if found else None)
+def screen_apps(snapshot: Snapshot, settings: KnobSettings, room: str | None) -> list[dict]:
+    """The Screen apps (amendment 26): every found screen not switched off, those in the knob's
+    room first, then the others, each group by label, then by entity id; each `{entity, label,
+    tint, component}`. The tint follows the screen's component (SCREEN_TINT_BY_COMPONENT, else
+    SCREEN_TINT_OTHER); one already taken goes to the next free of SCREEN_TINTS, in this order.
+    Not cut here: the caller cuts to MAX_SCREEN_APPS."""
+    found = [s for s in screens(snapshot) if s["entity"] not in settings.screens_off]
+    found.sort(key=lambda s: (not (room and s["area"] == room), s["label"].casefold(), s["entity"]))
+    taken: set[str] = set()
+    for item in found:
+        tint = SCREEN_TINT_BY_COMPONENT.get(item["component"] or "", SCREEN_TINT_OTHER)
+        if tint in taken:
+            tint = next((t for t in SCREEN_TINTS if t not in taken), tint)
+        taken.add(tint)
+        item["tint"] = tint
+    return found
 
 
 # --- limits -------------------------------------------------------------------------------------
@@ -577,7 +586,7 @@ def build_model(snapshot: Snapshot, settings: KnobSettings, lang: str, *, room: 
     """The `model` variable of knob_set_model, as a dict (the caller JSON-encodes it).
 
     `room`: the knob's own area (its device's area in Home Assistant), None when it has none: the
-    model then has Home only (`room: null`, no `media`, `light`, `shortcuts` or `screen`).
+    model then has Home only (`room: null`, no `media`, `light`, `shortcuts` or `screens`).
     `logged_cuts`: a set the caller keeps between builds; the firmware-limit warnings then name
     each cut once until it changes. Without it every build warns.
     """
@@ -606,10 +615,13 @@ def build_model(snapshot: Snapshot, settings: KnobSettings, lang: str, *, room: 
         shortcuts = _shortcuts(snapshot, settings, room, cuts)
         if shortcuts:
             model["shortcuts"] = shortcuts
-        screen = chosen_screen(snapshot, settings, room)
-        state = snapshot.states.get(screen) if screen else None
-        if state is not None and state.state not in GONE:
-            model["screen"] = {"entity": screen, "label": cuts.label(_screen_label(screen, state))}
+        apps = [s for s in screen_apps(snapshot, settings, room) if snapshot.states[s["entity"]].state not in GONE]
+        apps = cuts.items("screens", apps, MAX_SCREEN_APPS)
+        if apps:
+            model["screens"] = [{"entity": s["entity"], "label": cuts.label(s["label"]), "tint": s["tint"]}
+                                for s in apps]
+            # Amendment 24's one screen, for one version: a knob not yet flashed keeps its Screen app.
+            model["screen"] = {"entity": apps[0]["entity"], "label": model["screens"][0]["label"]}
 
     others = [{"id": a, "label": cuts.label(_area_name(snapshot, a, lang))} for a in visible_area_ids(snapshot)
               if a != room and _has_summary(area_parts(snapshot, a))]
@@ -618,11 +630,11 @@ def build_model(snapshot: Snapshot, settings: KnobSettings, lang: str, *, room: 
                      *cuts.items("home", others, MAX_HOME - 1)]
     # Home always has the overview.
     present = {"shortcuts": "shortcuts" in model, "media": "media" in model, "light": "light" in model,
-               "screen": "screen" in model, "home": True}
+               "screen": "screens" in model, "home": True}
     model["apps"] = [app for app in APPS if present[app]]
     # The keys in the order the protocol lists them.
-    model = {k: model[k] for k in ("v", "lang", "strings", "room", "apps", "media", "sound", "light", "shortcuts", "screen",
-                                    "home")
+    model = {k: model[k] for k in ("v", "lang", "strings", "room", "apps", "media", "sound", "light", "shortcuts",
+                                    "screens", "screen", "home")
              if k in model}
     fit_model(model, cuts)
     cuts.log(logged_cuts)

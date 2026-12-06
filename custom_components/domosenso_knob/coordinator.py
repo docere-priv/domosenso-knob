@@ -44,7 +44,8 @@ from .const import (
     SOUND_VIEW, SOUND_WINDOW_S, AIR_LIMIT, COMFORT_LIMIT, DEBOUNCE_S, DOMAIN, EVENT_INPUT, HOME_ID, HOME_VIEW, LAUNCHER_VIEW, OPT_ACTIVE_LEVEL,
     OPT_BRIGHTNESS_STEP, OPT_DIM_AFTER, OPT_DIM_LEVEL, OPT_OFF_AFTER, OPT_START_VIEW, OPT_VOLUME_STEP,
     KIND_SCREEN, OPT_SCREEN, OPT_WIFI_OFF_AFTER, POCKET_STORE_KEY, RADAR_AWAY_S, PROTOCOL_VERSION, ROOMS_ATTRIBUTE,
-    ROOMS_ENTITY, SCREEN_AUTO, SCREEN_NONE, SCREEN_VIEW, START_LAST, START_LAUNCHER, START_VIEWS)
+    ROOMS_ENTITY, SCREEN_AUTO, SCREEN_NONE, SCREEN_VIEW, START_LAST, START_LAUNCHER, START_SCREEN_PREFIX, START_VIEWS,
+    OPT_SCREENS_OFF)
 from .dispatch import event_to_calls
 from .model import (
     GONE, Area, EntityState, KnobSettings, QuickAction, Snapshot, area_name, area_parts, area_player, area_scenes,
@@ -88,16 +89,32 @@ def settings_from_options(options: Mapping[str, Any], store: Mapping[str, Any] |
         volume_step=int(options.get(OPT_VOLUME_STEP, defaults.volume_step)),
         brightness_step=int(options.get(OPT_BRIGHTNESS_STEP, defaults.brightness_step)),
         actions=actions,
-        screen=read_screen(options.get(OPT_SCREEN, defaults.screen)))
+        screens_off=read_screens_off(options.get(OPT_SCREENS_OFF)))
 
 
-def read_screen(value: Any) -> str:
-    """The stored `screen` option: auto, none or a sensor's entity id; anything else reads as auto."""
-    if value in (SCREEN_AUTO, SCREEN_NONE):
-        return value
-    if isinstance(value, str) and value.startswith("sensor.") and len(value) > len("sensor."):
-        return value
-    return SCREEN_AUTO
+def read_screens_off(value: Any) -> tuple[str, ...]:
+    """The stored `screens_off` option: the sensors' ids switched off; anything else is none off."""
+    if not isinstance(value, (list, tuple)):
+        return ()
+    return tuple(dict.fromkeys(v for v in value if isinstance(v, str) and v.startswith("sensor.")))
+
+
+def migrate_screen_option(options: Mapping[str, Any], candidates: set[str]) -> dict | None:
+    """Amendment 24's `screen` option as amendment 26's `screens_off`, once (None: nothing to do).
+    `candidates`: every `sensor.*_screen` Home Assistant has a state or a registry entry for (at a
+    start the states may not be there yet; the registry is). `none` -> all of them off; a chosen
+    sensor -> the others off; `auto` (or anything else) -> none off."""
+    if OPT_SCREEN not in options:
+        return None
+    old = options[OPT_SCREEN]
+    off = set(read_screens_off(options.get(OPT_SCREENS_OFF)))
+    if old == SCREEN_NONE:
+        off |= candidates
+    elif isinstance(old, str) and old.startswith("sensor.") and old != SCREEN_AUTO:
+        off |= candidates - {old}
+    out = {k: v for k, v in options.items() if k != OPT_SCREEN}
+    out[OPT_SCREENS_OFF] = sorted(off)
+    return out
 
 
 def settings_payload(settings: KnobSettings) -> dict:
@@ -281,8 +298,7 @@ def model_entities(model: Mapping[str, Any]) -> set[str]:
         if target.get("on_scene"):
             out.add(target["on_scene"])
     out.update(a["id"] for a in model.get("shortcuts", ()))
-    if model.get("screen"):
-        out.add(model["screen"]["entity"])
+    out.update(s["entity"] for s in model.get("screens", ()))
     return out
 
 
@@ -335,7 +351,7 @@ def start_view_options(model: Mapping[str, Any]) -> list[str]:
     if (model.get("room") or {}).get("climate"):
         options.append("app:room")
     if "screen" in apps:
-        options.append("app:screen")
+        options.extend(f"{START_SCREEN_PREFIX}{s['entity']}" for s in model.get("screens", ()))
     if "home" in apps:
         options.append("app:home")
     return options
@@ -345,6 +361,9 @@ def read_start_view(value: Any) -> str:
     """A stored start view as protocol v2 reads it: one of START_VIEWS, else `last` (v1's `_home`,
     `mode:*` and `<area>/<view>` included). An app the room lacks now stays: the knob opens the
     launcher instead."""
+    if isinstance(value, str) and value.startswith(START_SCREEN_PREFIX) and value.endswith("_screen") \
+            and value[len(START_SCREEN_PREFIX):].startswith("sensor."):
+        return value
     return value if isinstance(value, str) and value in START_VIEWS else START_LAST
 
 
@@ -564,20 +583,23 @@ class KnobCoordinator:
     def start_view_options(self) -> list[str]:
         return start_view_options(self.model)
 
-    def screen_options(self) -> list[str]:
-        """The `screen` select's options: auto, none, then each screen Home Assistant has."""
-        return [SCREEN_AUTO, SCREEN_NONE, *(s["entity"] for s in screens(self._snapshot()))]
+    def found_screens(self) -> list[dict]:
+        """The screens Home Assistant has with the contract (`{entity, label, area, component}`):
+        one switch each (switch.py)."""
+        return screens(self._snapshot())
+
+    def screen_on(self, entity: str) -> bool:
+        return entity not in self.settings.screens_off
+
+    async def async_set_screen_on(self, entity: str, on: bool) -> None:
+        """Switch one screen's app on or off (amendment 26)."""
+        off = [e for e in self.settings.screens_off if e != entity] + ([] if on else [entity])
+        await self.async_update_settings(**{OPT_SCREENS_OFF: sorted(off)})
 
     def _screen_entities(self) -> set[str]:
-        """The sensors that can be the knob's screen: the chosen one (also while it is unavailable or
-        not there yet) and, for auto, every `sensor.*_screen` Home Assistant has a state or a
-        registry entry for, so a screen that appears (a Home Assistant start: registered first, its
-        state later) or goes is noticed (_on_model_state)."""
-        out: set[str] = set()
-        if self.settings.screen == SCREEN_NONE:
-            return out
-        if self.settings.screen != SCREEN_AUTO:
-            return {self.settings.screen}
+        """The sensors that can be a Screen app: every `sensor.*_screen` Home Assistant has a state or
+        a registry entry for, so a screen that appears (a Home Assistant start: registered first, its
+        state later) or goes is noticed (_on_model_state), and its switch with it."""
         ids = set(self.hass.states.async_entity_ids("sensor")) | set(er.async_get(self.hass).entities)
         return {e for e in ids if e.startswith("sensor.") and e.endswith("_screen")}
 
@@ -880,7 +902,9 @@ class KnobCoordinator:
             return (room, app)
         if app == "shortcuts" and "shortcuts" in self.model:
             return (room, "shortcuts")
-        if app == "screen" and "screen" in self.model:
+        if app == "screen" and self.model.get("screens"):
+            return (room, SCREEN_VIEW)
+        if app.startswith("screen:") and any(s["entity"] == app.removeprefix("screen:") for s in self.model.get("screens", ())):
             return (room, SCREEN_VIEW)
         return (room, LAUNCHER_VIEW)
 
@@ -895,7 +919,7 @@ class KnobCoordinator:
         if area == room:
             needs = {"media": "media" in model, "light": "light" in model, "climate": model["room"]["climate"],
                      "air": model["room"]["climate"],
-                     SOUND_VIEW: "sound" in model, SCREEN_VIEW: "screen" in model}
+                     SOUND_VIEW: "sound" in model, SCREEN_VIEW: "screens" in model}
             if needs.get(view, True):
                 return (area, view)
             return (room, LAUNCHER_VIEW)
@@ -967,8 +991,8 @@ class KnobCoordinator:
         self.hass.config_entries.async_update_entry(self.entry, options=options)
         self.settings = settings_from_options(options, self.store_data)
         self._notify()
-        if OPT_SCREEN in changes:
-            # Another screen (or none) changes the model, not the knob's settings.
+        if OPT_SCREENS_OFF in changes:
+            # A screen switched on or off changes the model, not the knob's settings.
             await self._async_refresh_model()
             return
         if not self.connected or self._waiting_for_actions:

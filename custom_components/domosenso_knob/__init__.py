@@ -10,7 +10,7 @@ if TYPE_CHECKING:
 
     from .coordinator import KnobCoordinator
 
-PLATFORMS = ["number", "select"]
+PLATFORMS = ["number", "select", "switch"]
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -26,6 +26,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     from .coordinator import KnobCoordinator  # noqa: PLC0415
     from .websocket import async_register, load_icons  # noqa: PLC0415
 
+    _migrate_screen_option(hass, entry)
     coordinator = KnobCoordinator(hass, entry)
     if coordinator.device is None:
         raise ConfigEntryNotReady(f"The knob's device {coordinator.device_id} is not in the device registry")
@@ -40,6 +41,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         async_register(hass)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
+
+
+def _migrate_screen_option(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """SPEC-059 amendment 26: the `screen` select's choice becomes the screens switched off, once,
+    and the select leaves the entity registry (a switch per screen replaces it)."""
+    from homeassistant.helpers import entity_registry as er  # noqa: PLC0415
+
+    from .const import CONF_DEVICE_ID, DOMAIN  # noqa: PLC0415
+    from .coordinator import migrate_screen_option  # noqa: PLC0415
+
+    registry = er.async_get(hass)
+    ids = set(hass.states.async_entity_ids("sensor")) | set(registry.entities)
+    options = migrate_screen_option(entry.options, {e for e in ids if e.startswith("sensor.") and e.endswith("_screen")})
+    if options is not None:
+        _LOGGER.info("Knob: the Screen select's choice %r is now the screens switched off: %s",
+                     entry.options.get("screen"), options["screens_off"])
+        hass.config_entries.async_update_entry(entry, options=options)
+    select = registry.async_get_entity_id("select", DOMAIN, f"{entry.data[CONF_DEVICE_ID]}_screen")
+    if select:
+        registry.async_remove(select)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
